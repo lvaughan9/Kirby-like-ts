@@ -2,3 +2,6 @@ tools/preview/
 __pycache__/
 *.ppm
 .desktop_save.dat
+# the compiled game is committed so it can be copied straight to a device
+# (the repo root ignores every dist/ folder for the Vite web build)
+!dist/
