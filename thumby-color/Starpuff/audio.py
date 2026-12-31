@@ -30,6 +30,16 @@ SONGS = (
     (3, "C5 E5 G5 C6:3 - G5 C6:6 -:4"),
     # 9 game over (no loop)
     (6, "G4 F#4 F4 E4:6 -:4"),
+    # 10 world 5 - bubble reef
+    (5, "F#5 A5 D6 A5 F#5 A5 B5:2 A5 F#5 E5 D5:2 E5 F#5 G5 B5 A5:4 "
+        "D5 F#5 A5 F#5 E5 G5 F#5:2 E5 D5 C#5 E5 D5:4"),
+    # 11 world 6 - clockwork keep (tick-tock)
+    (3, "C5 - G4 - C5 - G4 - Eb5 - D5 - C5 - G4 - Ab4 - Eb5 - D5 - C5 - "
+        "B4 - G4 - D5 - B4 - C5 - G4 - C5 - G4 - F5 - Eb5 - D5 - C5 - "
+        "B4 - D5 - G5 - F5 - Eb5 - D5 - C5:2 -:2"),
+    # 12 gearheart (true final boss)
+    (3, "C4 C5 C4 C5 Eb4 Eb5 F4 F5 G4 G5 G4 G5 Ab4 G4 F4 Eb4 "
+        "C4 C5 C4 C5 Bb3 Bb4 Ab3 Ab4 G3 G4 B3 B4 D4 D5 G4 G5"),
 )
 NO_LOOP = (8, 9)
 
@@ -92,6 +102,11 @@ SFX = {
     "thunder": _seq((90, 70, 110, 60, 80, 50), 3),
     "land": _seq((140,), 1),
     "stomp": _sweep(200, 60, 8),
+    "swim": _sweep(260, 420, 4),
+    "boing": _sweep(180, 900, 8),
+    "toggle": _seq((660, 0, 990), 2),
+    "clink": _seq((2200, 1800), 2),
+    "crumble": _seq((120, 90, 140, 70), 2),
 }
 
 

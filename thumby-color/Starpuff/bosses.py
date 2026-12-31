@@ -1,7 +1,8 @@
 # The four bosses (new content for the port).  Each fight happens in a
 # single-screen 128x128 arena.  Bosses can only be hurt by spat stars, so each
 # one keeps providing something inhalable to fire back at it.
-from actors import Body, Guy, Flame, Bird, Ember, Drop, Bolt, G, MAXFALL, overlap
+from actors import (Body, Guy, Flame, Bird, Ember, Drop, Bolt, Enemy, G, MAXFALL, overlap,
+                    X_CLAW, X_BUBBLE, X_SAW, X_GEAR)
 from level import move
 from wdata import KEY
 import gfx
@@ -14,7 +15,7 @@ SIN = (0, 6, 12, 19, 24, 30, 36, 41, 45, 49, 53, 56, 59, 61, 63, 64, 64, 64, 63,
        -41, -45, -49, -53, -56, -59, -61, -63, -64, -64, -64, -63, -61, -59, -56, -53,
        -49, -45, -41, -36, -30, -24, -19, -12, -6)
 
-NAMES = ("CAPT. GOGGLES", "FLAREBULB", "GALE OWL", "THUNDERHEAD")
+NAMES = ("CAPT. GOGGLES", "FLAREBULB", "GALE OWL", "THUNDERHEAD", "KING PINCHER", "GEARHEART")
 
 
 class Boss(Body):
@@ -102,7 +103,7 @@ class Boss(Body):
         if self.face > 0:
             f += 1
         if self.flash and (self.flash & 2):
-            f += 4
+            f += len(g.bsheet) >> 1
         fb.blit(g.bsheet[f], (self.x >> 4) - cx, (self.y >> 4) - cy, KEY)
 
 
@@ -310,4 +311,256 @@ class Thunderhead(Boss):
                 self.st = 0
 
 
-BOSSES = (Goggles, Flarebulb, GaleOwl, Thunderhead)
+# ---------------------------------------------------------------------------
+# Post-game bosses
+class Claw:
+    """King Pincher's thrown claw: flies out, slows, and comes back."""
+    inhalable = False
+    starkill = False
+    sucked = False
+
+    def __init__(self, boss, px, py, d, vy=0):
+        self.boss = boss
+        self.x = px << 4
+        self.y = py << 4
+        self.vx = 72 * d
+        self.vy = vy
+        self.d = d
+        self.t = 0
+        self.alive = True
+
+    def box(self):
+        x = self.x >> 4
+        y = self.y >> 4
+        return (x + 2, y + 2, x + 13, y + 12)
+
+    def update(self, g):
+        self.t += 1
+        self.vx -= 3 * self.d
+        self.x += self.vx
+        self.y += self.vy
+        if self.t > 24:
+            b = self.boss
+            ty = ((b.y >> 4) + 12) << 4
+            self.y += (ty - self.y) >> 3
+            self.vy = 0
+            if self.t > 30 and overlap(self.box(), b.box()):
+                self.alive = False
+        x = self.x >> 4
+        if (x < 0 and self.vx < 0) or (x > 112 and self.vx > 0):
+            self.vx = 0             # hit the arena wall: it will swing back
+        if self.t > 120:
+            self.alive = False
+
+    def kill(self, g):
+        pass
+
+    def draw(self, fb, cx, cy, g):
+        f = X_CLAW + ((self.t >> 2) & 1) * 2 + (1 if self.d > 0 else 0)
+        fb.blit(g.esheet[f], (self.x >> 4) - cx, (self.y >> 4) - cy, KEY)
+
+
+class Bubble(Enemy):
+    """Rising bubble blown by King Pincher.  Inhale it for ammo."""
+    gravity = False
+    ox = 3
+    oy = 3
+    hw = 10
+    hh = 10
+
+    def __init__(self, px, py, d):
+        Enemy.__init__(self, px, py)
+        self.vx = 10 * d
+        self.vy = -8
+        self.life = 260
+
+    def ai(self, g):
+        self.life -= 1
+        self.vx = (self.vx * 7) >> 3 if self.t > 16 else self.vx
+        self.x += (1 if (self.t >> 4) & 1 else -1) * 4
+        if self.life <= 0 or (self.y >> 4) < -4:
+            self.alive = False
+
+    def draw(self, fb, cx, cy, g):
+        if self.life < 30 and (self.life & 2):
+            return
+        fb.blit(g.esheet[X_BUBBLE], (self.x >> 4) - cx, (self.y >> 4) - cy, KEY)
+
+
+class KingPincher(Boss):
+    """World 5: guards with both claws raised - stars just clink off.
+    Hit him while a claw is flying."""
+    idx = 4
+    max_hp = 8
+    ox = 3
+    oy = 8
+    hw = 26
+    hh = 22
+
+    def __init__(self, g, px, py):
+        Boss.__init__(self, g, px, py)
+        self.claws = []
+
+    def guarding(self):
+        return not self.claws
+
+    def frame(self, g):
+        return (0 if self.guarding() else 2) + ((g.t >> 3) & 1)
+
+    def hit(self, g):
+        if self.guarding() and self.hp > 0:
+            g.audio.sfx("clink")
+            l, t, r, b = self.box()
+            g.puff((l + r) >> 1, t + 6, gfx.WHITE, 3)
+            return
+        Boss.hit(self, g)
+
+    def ai(self, g):
+        p = g.player
+        self.st += 1
+        self.claws = [c for c in self.claws if c.alive]
+        toward = 1 if p.cx() > self.cx() else -1
+        if self.state == 0:               # scuttle sideways, blow bubbles
+            self.face = toward
+            want = p.cx() - 40 * toward
+            d = want - self.cx()
+            self.vx = 0 if abs(d) < 6 else (10 if d > 0 else -10) * (2 if self.anger else 1)
+            if self.st % 40 == 20 and self.minions(g) < 3:
+                g.audio.sfx("swim")
+                g.enemies.append(Bubble(self.cx() - 8, (self.y >> 4) + 10, toward))
+            if self.st > (70 if self.anger else 100):
+                self.state = 1
+                self.st = 0
+        elif self.state == 1:             # wind up, then throw
+            self.vx = 0
+            if self.st == 14:
+                g.audio.sfx("spit")
+                y = (self.y >> 4) + 10
+                c = Claw(self, self.cx() - 8, y, toward)
+                self.claws.append(c)
+                g.enemies.append(c)
+                if self.anger:
+                    c2 = Claw(self, self.cx() - 8, y - 4, toward, -10)
+                    self.claws.append(c2)
+                    g.enemies.append(c2)
+            if self.st > 14 and not self.claws:
+                self.state = 0
+                self.st = 0
+        self.vy += G
+        if self.vy > MAXFALL:
+            self.vy = MAXFALL
+        move(self, g.level)
+
+
+class Gear(Enemy):
+    """Gearheart's spare gear: bounces, then rolls.  Inhale it for ammo."""
+    ox = 2
+    oy = 2
+    hw = 12
+    hh = 12
+
+    def __init__(self, px, py, vx, vy):
+        Enemy.__init__(self, px, py)
+        self.vx = vx
+        self.vy = vy
+        self.life = 300
+        self.bounces = 2
+
+    def ai(self, g):
+        self.life -= 1
+        if self.ground:
+            if self.bounces:
+                self.bounces -= 1
+                self.vy = -64 if self.bounces else -36
+            else:
+                self.vx = (self.vx * 7) // 8   # roll to a stop, away from the boss
+        if self.wall:
+            self.vx = -self.vx
+        if self.life <= 0:
+            self.alive = False
+
+    def draw(self, fb, cx, cy, g):
+        if self.life < 40 and (self.life & 2):
+            return
+        fb.blit(g.esheet[X_GEAR + ((g.t >> 2) & 1) * 2], (self.x >> 4) - cx, (self.y >> 4) - cy, KEY)
+
+
+class FloorSaw(Enemy):
+    """Gearheart (angry): a sawblade rolling along the floor.  Jump it."""
+    inhalable = False
+    starkill = False
+    ox = 2
+    oy = 2
+    hw = 12
+    hh = 14
+
+    def __init__(self, px, py, d):
+        Enemy.__init__(self, px, py)
+        self.vx = 30 * d
+
+    def ai(self, g):
+        if self.wall or self.t > 150:
+            self.alive = False
+            g.puff(self.cx(), self.cy(), gfx.WHITE, 3)
+
+    def draw(self, fb, cx, cy, g):
+        fb.blit(g.esheet[X_SAW + ((g.t >> 1) & 1) * 2], (self.x >> 4) - cx, (self.y >> 4) - cy, KEY)
+
+
+class Gearheart(Boss):
+    """World 6 (true final): a wind-up clockwork knight.  Every stomp flips
+    the red and blue switch blocks and scatters spare gears."""
+    idx = 5
+    max_hp = 10
+    ox = 4
+    oy = 6
+    hw = 24
+    hh = 33
+
+    def frame(self, g):
+        return (2 if self.state == 1 else 0) + ((g.t >> 2 if self.state == 1 else g.t >> 3) & 1)
+
+    def ai(self, g):
+        p = g.player
+        self.st += 1
+        toward = 1 if p.cx() > self.cx() else -1
+        if self.state == 0:               # march
+            self.face = toward
+            self.vx = (16 if self.anger else 10) * toward
+            if self.st > (50 if self.anger else 75):
+                self.state = 1
+                self.st = 0
+        elif self.state == 1:             # wind up (telegraph)
+            self.vx = 0
+            if self.st > 22:
+                self.state = 2
+                self.st = 0
+                self.vy = -118
+                self.vx = 20 * toward
+        elif self.state == 2:             # airborne -> stomp
+            if self.ground and self.st > 2:
+                g.shake = 10
+                g.rumble(6)
+                g.audio.sfx("stomp")
+                g.toggle()
+                x = self.cx() - 8
+                y = (self.y >> 4) + 10
+                if self.minions(g) < 2:
+                    g.enemies.append(Gear(x, y, -36, -70))
+                    g.enemies.append(Gear(x, y, 36, -70))
+                if self.anger:
+                    fy = FLOOR - 16
+                    g.enemies.append(FloorSaw(x - 12, fy, -1))
+                    g.enemies.append(FloorSaw(x + 12, fy, 1))
+                self.state = 0
+                self.st = 0
+                self.vx = 0
+        if self.t == 40 and self.minions(g) == 0:
+            g.enemies.append(Gear(20, 40, 12, 0))
+        self.vy += G
+        if self.vy > MAXFALL:
+            self.vy = MAXFALL
+        move(self, g.level)
+
+
+BOSSES = (Goggles, Flarebulb, GaleOwl, Thunderhead, KingPincher, Gearheart)

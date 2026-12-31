@@ -6,31 +6,44 @@ It started from the lightweight TypeScript/Kaboom version in `../src` and
 uses the original art in `../public`. It has been expanded into a complete
 game:
 
-- **4 worlds, 16 stages**: Cotton Hills, Sunset Dunes, Starlit Spires and
-  Frost Palace, each with 3 stages and a boss. World 1 opens with the two
-  original levels, ported tile-for-tile. Each world recolours the original
-  tileset and enemies.
-- **4 bosses**: Capt. Goggles, Flarebulb, Gale Owl and the final boss,
-  Thunderhead.
+- **6 worlds, 26 stages**:
+  - **Main game:** Cotton Hills, Sunset Dunes, Starlit Spires and Frost Palace,
+    each with 3 stages and a boss. World 1 opens with the two original levels,
+    ported tile-for-tile. Each world recolours the original tileset and enemies.
+  - **Post-game:** Beating Thunderhead plays the ending and opens two more
+    worlds with new art and mechanics, each with 4 stages and a boss.
+    - **Bubble Reef:** underwater stages where you swim with unlimited strokes,
+      currents push you around and bubble columns lift you. New enemies are
+      pufferfish that inflate into spiky balls and jellyfish that are too
+      stingy to inhale.
+    - **Clockwork Keep:** conveyor belts, springs, crumbling blocks, and red
+      and blue switch blocks that swap when you bump or shoot a `!` block.
+      New enemies are rolling sawblades and wind-up toys.
+- **6 bosses**: Capt. Goggles, Flarebulb, Gale Owl, Thunderhead, King Pincher
+  and Gearheart.
+  - **King Pincher** guards with his claws raised, so stars just clink off.
+    Hit him while a claw is out.
+  - **Gearheart** flips the switch blocks every time he stomps.
+  - Beating Gearheart plays the true ending.
 - **The original moveset**: walk, jump, float (up to 10 jumps in the air),
   inhale enemies and spit them back out as stars. New hazards and enemies
   include spikes, hoppers, walkers and moving planks.
-- **Collectables**: 3 star shards hidden in every stage (36 in total),
+- **Collectables**: 3 star shards hidden in every stage (60 in total),
   berries that heal, and extra lives.
 - **Menus and screens**: title screen, main menu (continue, new game,
   options, credits), world and stage select map, pause menu, stage clear,
-  game over, ending and credits.
+  game over, two endings and credits.
 - **Options**: music, sound effects and rumble on/off, plus erase save.
   Progress saves automatically.
 - **Original chiptune music** for each world, the bosses, the map and the
-  ending.
+  endings.
 
 ## Controls
 
 | Button | Action |
 |--------|--------|
 | D-pad left/right | walk |
-| A | jump; press again in the air to float |
+| A | jump; press again in the air to float; in water, swim upward |
 | B (hold) | inhale an enemy in front of you |
 | B (with a full mouth) | spit it out as a star |
 | D-pad down (full mouth) | swallow it instead |
@@ -99,6 +112,7 @@ thumby-color/
     build_assets.py    regenerates Starpuff/assets from ../public + levels/
     levels/            stage sources (see levels/README.md)
     art.py             extra pixel art (spikes, HUD icons, crowns, ...)
+    art_w5.py, art_w6.py  art for Bubble Reef and Clockwork Keep
     mp_run.py          headless test scenarios for the MicroPython unix port
     play_desktop.py    play on a computer (CPython + pygame)
   mainline_main.py     /main.py for mainline MicroPython
@@ -109,7 +123,8 @@ thumby-color/
 `build_assets.py` needs Python 3 and Pillow:
 
 ```sh
-python3 thumby-color/tools/build_assets.py
+python3 thumby-color/tools/build_assets.py            # everything
+python3 thumby-color/tools/build_assets.py --world 5   # just one world's stages
 ```
 
 Each map cell is pre-composited (background, clouds and platforms merged and
@@ -134,7 +149,7 @@ scripted input and PPM screenshots:
 
 ```sh
 micropython tools/mp_run.py menus /tmp     # walk through every menu
-micropython tools/mp_run.py fuzz /tmp      # random play on all 16 stages
+micropython tools/mp_run.py fuzz /tmp      # random play on all 26 stages
 MPDEBUG=INVULN micropython tools/mp_run.py boss3 /tmp 8000   # auto-play a boss
 ```
 

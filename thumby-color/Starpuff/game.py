@@ -6,12 +6,16 @@ import gfx
 from gfx import (load_sheet, text_c, text_sh, text_csh, text_col, panel, wrap,
                  BLACK, WHITE, DARK, GOLD, PINK, LPINK, RED, MAROON, GREY, DGREY)
 from audio import Audio
-from save import Save, NWORLDS, NSTAGES
+from save import Save, NWORLDS, nstages, is_boss, TOTAL_SHARDS, MAIN_WORLDS
 from level import Level
 from actors import (Player, Flame, Hopper, Guy, Walker, BirdSpawner, Item, Door, Sign,
                     Platform, overlap, MAX_HP,
                     E_PLAYER, E_FLAME, E_GUY, E_BIRDS, E_DOOR, E_SIGN, E_SHARD, E_BERRY,
-                    E_ONEUP, E_MOVH, E_MOVV, E_HOPPER, E_WALKER, E_BOSS)
+                    E_ONEUP, E_MOVH, E_MOVV, E_HOPPER, E_WALKER, E_BOSS,
+                    E_PUFFER, E_JELLY, E_SAW, E_SPRING, Puffer, Jelly, Saw, Spring,
+                    X_TOGA_ON, X_TOGA_OFF, X_TOGB_ON, X_TOGB_OFF, X_CRUMBLE,
+                    X_SWITCH_A, X_SWITCH_B)
+from level import C_TOG_A, C_TOG_B, C_CRUMBLE, C_SWITCH, CRUMBLE_SHAKE
 from wdata import WORLDS, KEY
 
 START_LIVES = 3
@@ -23,7 +27,7 @@ OPT_RUMBLE = 2
 
 
 def stage_label(w, s):
-    return "%d-%s" % (w + 1, "B" if s == NSTAGES - 1 else str(s + 1))
+    return "%d-%s" % (w + 1, "B" if is_boss(w, s) else str(s + 1))
 
 
 class Game:
@@ -213,6 +217,8 @@ class Title:
         fb.blit(g.logo[1], 24, 32 + (0 if (t >> 4) & 1 else 1), KEY)
         if g.save.completed():
             fb.blit(g.small[gfx.S_SHARD + ((t >> 3) & 1)], 116, 4, KEY)
+        if g.save.true_completed():
+            fb.blit(g.small[gfx.S_SHARD + ((t >> 3) & 1)], 116, 14, KEY)
         if self.mode == 0:
             bob = (t >> 3) & 3
             bob = bob if bob < 2 else 3 - bob
@@ -305,9 +311,10 @@ CREDITS = (
 
 
 class Credits:
-    def __init__(self, game, ending):
+    def __init__(self, game, ending, true_end=False):
         self.game = game
         self.ending = ending
+        self.true_end = true_end
         self.y = 128
         if not ending:
             game.audio.play(6)
@@ -318,7 +325,7 @@ class Credits:
         end = self.y + len(CREDITS) * 12
         if pressed & B or end < -10:
             if self.ending:
-                g.go(TheEnd)
+                g.go(TheEnd, self.true_end)
             else:
                 g.go(Title)
 
@@ -332,8 +339,9 @@ class Credits:
 
 
 class TheEnd:
-    def __init__(self, game):
+    def __init__(self, game, true_end=False):
         self.game = game
+        self.true_end = true_end
         self.t = 0
 
     def update(self, held, pressed):
@@ -343,13 +351,16 @@ class TheEnd:
 
     def draw(self, fb):
         g = self.game
-        draw_backdrop(fb, g, 0)
-        text_col(fb, "THE END", 30, GOLD, MAROON)
+        draw_backdrop(fb, g, 5 if self.true_end else 0)
+        text_col(fb, "TRUE END" if self.true_end else "THE END", 30, GOLD, MAROON)
         n = g.save.total_shards()
         fb.blit(g.small[gfx.S_SHARD + ((g.t >> 3) & 1)], 38, 54, KEY)
-        text_sh(fb, "%d/%d" % (n, NWORLDS * (NSTAGES - 1) * 3), 50, 54, WHITE, MAROON)
-        if n == NWORLDS * (NSTAGES - 1) * 3:
+        text_sh(fb, "%d/%d" % (n, TOTAL_SHARDS), 50, 54, WHITE, MAROON)
+        if n == TOTAL_SHARDS:
             text_csh(fb, "PERFECT!", 66, GOLD, MAROON)
+        elif not self.true_end:
+            text_csh(fb, "NEW WORLDS", 66, WHITE, MAROON)
+            text_csh(fb, "ARE OPEN!", 76, WHITE, MAROON)
         fb.blit(g.common[0], 56, 84 - ((g.t >> 3) & 1), KEY)
         if self.t > 60:
             text_csh(fb, "A: TITLE", 112, WHITE, MAROON)
@@ -357,10 +368,15 @@ class TheEnd:
 
 class Ending:
     PAGES = ("THE STORM|CLOUD IS GONE!", "BLUE SKIES ARE|BACK OVER ALL|FOUR LANDS.",
-             "STARPUFF CAN|FINALLY TAKE|A NAP...")
+             "STARPUFF CAN|FINALLY TAKE|A NAP...",
+             "...BUT A TICKING|SOUND RISES|FROM THE SEA!")
+    TRUE_PAGES = ("GEARHEART HAS|WOUND DOWN.", "THE CLOCKWORK|KEEP FALLS|SILENT...",
+                  "AND THE REEF|SPARKLES ONCE|MORE.", "STARPUFF HAS|SAVED EVERY|LAND!")
 
-    def __init__(self, game):
+    def __init__(self, game, true_end=False):
         self.game = game
+        self.true_end = true_end
+        self.pages = self.TRUE_PAGES if true_end else self.PAGES
         self.page = 0
         self.t = 0
         game.audio.play(7)
@@ -370,13 +386,16 @@ class Ending:
         if (self.t > 20 and pressed & A) or self.t > 180:
             self.page += 1
             self.t = 0
-            if self.page >= len(self.PAGES):
-                self.game.go(Credits, True)
+            if self.page >= len(self.pages):
+                self.game.go(Credits, True, self.true_end)
 
     def draw(self, fb):
         g = self.game
-        draw_backdrop(fb, g, min(3, self.page + 1) if self.page < 2 else 0)
-        lines = self.PAGES[self.page].split("|")
+        if self.true_end:
+            draw_backdrop(fb, g, (5, 5, 4, 0)[self.page])
+        else:
+            draw_backdrop(fb, g, (1, 2, 0, 4)[self.page])
+        lines = self.pages[self.page].split("|")
         panel(fb, 4, 10, 120, len(lines) * 10 + 10, LPINK, MAROON)
         for i, s in enumerate(lines):
             text_c(fb, s, 16 + i * 10, MAROON)
@@ -417,7 +436,7 @@ class GameOver:
 
 
 # ---------------------------------------------------------------------------
-NODE_X = (18, 46, 74, 106)
+NODE_XS = {4: (18, 46, 74, 106), 5: (14, 38, 62, 86, 112)}
 NODE_Y = 70
 
 
@@ -430,7 +449,7 @@ class WorldMap:
 
     def pick_stage(self, w):
         sv = self.game.save
-        for s in range(NSTAGES):
+        for s in range(nstages(w)):
             if sv.unlocked(w, s) and not sv.cleared(w, s):
                 return s
         return 0
@@ -439,7 +458,7 @@ class WorldMap:
         g = self.game
         sv = g.save
         a = g.audio
-        if pressed & RIGHT and self.s < NSTAGES - 1 and sv.unlocked(self.w, self.s + 1):
+        if pressed & RIGHT and self.s < nstages(self.w) - 1 and sv.unlocked(self.w, self.s + 1):
             self.s += 1
             a.sfx("move")
         elif pressed & LEFT and self.s > 0:
@@ -475,14 +494,15 @@ class WorldMap:
             fb.text("<", 2, 8, ui)
         if w < NWORLDS - 1 and sv.world_unlocked(w + 1):
             fb.text(">", 119, 8, ui)
+        NODE_X = NODE_XS[nstages(w)]
         # path
         for x in range(NODE_X[0], NODE_X[-1], 4):
             fb.fill_rect(x, NODE_Y + 5, 2, 2, pal[4])
-        for s in range(NSTAGES):
+        for s in range(nstages(w)):
             x = NODE_X[s]
             y = NODE_Y
             unlocked = sv.unlocked(w, s)
-            boss = s == NSTAGES - 1
+            boss = is_boss(w, s)
             if boss:
                 fb.fill_rect(x - 8, y - 6, 16, 16, pal[4])
                 fb.fill_rect(x - 7, y - 5, 14, 14, GOLD if sv.cleared(w, s) else pal[2])
@@ -506,7 +526,7 @@ class WorldMap:
         fb.text(stage_label(w, self.s), 3, 116, ui)
         n = sv.total_shards()
         fb.blit(g.small[gfx.S_SHARD], 36, 116, KEY)
-        fb.text("%d/36" % n, 46, 116, ui)
+        fb.text("%d/%d" % (n, TOTAL_SHARDS), 46, 116, ui)
         fb.blit(g.small[gfx.S_ONEUP], 92, 116, KEY)
         fb.text("x%d" % g.lives, 102, 116, ui)
 
@@ -549,6 +569,8 @@ class Play:
         self.doors = []
         self.signs = []
         self.spawners = []
+        self.springs = []
+        self.toggle_cd = 0
         self.boss = None
         self.boss_ref = None
         self.player = None
@@ -581,6 +603,14 @@ class Play:
             elif t == E_BOSS:
                 self.boss = BOSSES[a](self, x, y)
                 self.boss_ref = self.boss
+            elif t == E_PUFFER:
+                self.enemies.append(Puffer(x, y))
+            elif t == E_JELLY:
+                self.enemies.append(Jelly(x, y))
+            elif t == E_SAW:
+                self.enemies.append(Saw(x, y))
+            elif t == E_SPRING:
+                self.springs.append(Spring(x, y))
         p = self.player
         self.cam_x = 0
         self.cam_y = 0
@@ -618,6 +648,23 @@ class Play:
             self.game.lives = min(MAX_LIVES, self.game.lives + 1)
             a.sfx("oneup")
 
+    def toggle(self):
+        """Flip the red/blue switch blocks (switch bump, star, or boss stomp)."""
+        if self.toggle_cd:
+            return
+        self.toggle_cd = 12
+        lvl = self.level
+        lvl.toggle()
+        self.audio.sfx("toggle")
+        # never leave the player stuck inside a block that just appeared
+        p = self.player
+        for _ in range(3):
+            l, t, r, b = p.box()
+            if not lvl.box_solid(l, t, r, b):
+                break
+            p.y -= 16 << 4
+            p.vy = 0
+
     def on_player_dead(self):
         self.state = 3
         self.st = 0
@@ -649,9 +696,11 @@ class Play:
     def finish(self):
         g = self.game
         w, s = self.w, self.s
-        if s == NSTAGES - 1 and w == NWORLDS - 1:
+        if is_boss(w, s) and w == MAIN_WORLDS - 1:
             g.go(Ending)
-        elif s == NSTAGES - 1:
+        elif is_boss(w, s) and w == NWORLDS - 1:
+            g.go(Ending, True)
+        elif is_boss(w, s):
             g.go(WorldMap, w + 1, 0)
         else:
             g.go(WorldMap, w, s + 1)
@@ -700,7 +749,13 @@ class Play:
             return
         for pl in self.platforms:
             pl.update(self)
+        if self.toggle_cd:
+            self.toggle_cd -= 1
         p.update(self, held, pressed)
+        for sp in self.springs:
+            sp.update(self)
+        if self.level.crumbling:
+            self.level.update_crumbles(p.box())
         if self.state != 1:
             return
         self.update_camera()
@@ -772,6 +827,10 @@ class Play:
         cx = self.cam_x + sx
         cy = self.cam_y
         self.level.draw(fb, cx, cy)
+        if self.level.dyn:
+            self.draw_dyn(fb, cx, cy)
+        for sp in self.springs:
+            sp.draw(fb, cx, cy, self)
         for pl in self.platforms:
             pl.draw(fb, cx, cy, self)
         for d in self.doors:
@@ -803,6 +862,32 @@ class Play:
                                  cursor=self.small[gfx.S_CURSOR])
         elif self.state == 4:
             self.draw_clear(fb)
+
+    def draw_dyn(self, fb, cx, cy):
+        lvl = self.level
+        es = self.esheet
+        st = lvl.toggle_state
+        cr = lvl.crumbling
+        for x, y, c, i in lvl.dyn:
+            sx = x - cx
+            sy = y - cy
+            if sx < -16 or sx > 128 or sy < -16 or sy > 128:
+                continue
+            if c == C_TOG_A:
+                f = X_TOGA_ON if st == 0 else X_TOGA_OFF
+            elif c == C_TOG_B:
+                f = X_TOGB_ON if st == 1 else X_TOGB_OFF
+            elif c == C_SWITCH:
+                f = X_SWITCH_A if st == 0 else X_SWITCH_B
+            else:
+                t = cr.get(i, -1)
+                if t >= CRUMBLE_SHAKE:
+                    continue
+                f = X_CRUMBLE
+                if t >= 0:
+                    f += 2
+                    sx += 1 if t & 2 else -1
+            fb.blit(es[f], sx, sy, KEY)
 
     def draw_hud(self, fb):
         sm = self.small
@@ -840,7 +925,7 @@ class Play:
         fb.blit(self.common[0 if (self.t >> 3) & 1 else 2], 56, 14, KEY)
 
     def draw_clear(self, fb):
-        boss = self.s == NSTAGES - 1
+        boss = is_boss(self.w, self.s)
         panel(fb, 10, 30, 108, 70, LPINK, MAROON)
         text_c(fb, "WORLD CLEAR!" if boss else "STAGE CLEAR!", 38, RED)
         if not boss:
@@ -851,6 +936,7 @@ class Play:
             n = (m & 1) + ((m >> 1) & 1) + ((m >> 2) & 1)
             text_c(fb, "SHARDS %d/3" % n, 66, MAROON)
         else:
-            text_c(fb, "NEW WORLD OPEN" if self.w < NWORLDS - 1 else "YOU DID IT!", 58, MAROON)
+            last = self.w in (MAIN_WORLDS - 1, NWORLDS - 1)
+            text_c(fb, "YOU DID IT!" if last else "NEW WORLD OPEN", 58, MAROON)
         if self.st > 40 and (self.t >> 3) & 1:
             text_c(fb, "A: CONTINUE", 84, MAROON)

@@ -94,8 +94,12 @@ elif scenario == "fuzz":
     import gc
     rng = Rng(1234)
     total = 0
-    for w in range(4):
-        for s in range(4):
+    import save as SV
+    only_w = os.getenv("WORLDS")
+    for w in range(SV.NWORLDS):
+        if only_w and str(w + 1) not in only_w:
+            continue
+        for s in range(SV.COUNTS[w]):
             try:
                 os.stat("assets/l%d%d.bin" % (w, s))
             except OSError:
@@ -139,7 +143,16 @@ elif scenario == "screens":
             ("boss2", G.Play, (1, 3), 160, {}),
             ("boss4", G.Play, (3, 3), 160, {}),
             ("w3", G.Play, (2, 0), 70, {}),
-            ("w4", G.Play, (3, 2), 70, {})):
+            ("w4", G.Play, (3, 2), 70, {}),
+            ("map5", G.WorldMap, (4, 2), 10, {}),
+            ("map6", G.WorldMap, (5, 0), 10, {}),
+            ("trueend", G.TheEnd, (True,), 70, {}),
+            ("trueending", G.Ending, (True,), 30, {}),
+            ("title2", G.Title, (), 30, {})):
+        if name == "map5":
+            # v2 save: worlds 1-4 cleared, world 5 half done, both endings seen
+            hal.store = (b"SP" + bytes((2, 7, 3)) + bytes((0x87,) * 16)
+                         + bytes((0x87, 0x83, 0, 0, 0, 0, 0, 0, 0, 0)))
         shots.clear()
         shot_at(n)
         hal.frame_no = 0
@@ -167,8 +180,9 @@ elif scenario.startswith("path"):
     # the route with real input (invulnerable, so it checks the route itself).
     only = scenario[4:]
     results = []
-    for w in range(4):
-        for st in range(3):
+    import save as SV
+    for w in range(SV.NWORLDS):
+        for st in range(SV.COUNTS[w] - 1):
             if only and only != "%d%d" % (w, st):
                 continue
             g_ref = [None]
@@ -318,6 +332,26 @@ elif scenario.startswith("boss"):
                 el, et, er, eb = e.box()
                 if el - 10 < px < er + 10 and et < py + 30:
                     threat = True
+        if p.full and boss.idx >= 4 and abs(bx - px) <= 18:
+            return (LEFT if (px < 64) == (bx > px) else RIGHT) | (A if n % 6 == 0 else 0)
+        if p.full and not threat and abs(bx - px) > 18 and boss.idx >= 4:
+            # line up a shot: get some distance, drop to the boss's height
+            side = 1 if px >= bx else -1
+            tx = bx + side * 48
+            tx = max(10, min(118, tx))
+            guard = getattr(boss, "guarding", None)
+            if guard is not None and guard():
+                return (RIGHT if tx > px + 3 else LEFT if tx < px - 3 else 0)
+            want = 1 if bx > px else -1
+            if abs(tx - px) > 6 and abs(bx - px) < 40:
+                return RIGHT if tx > px else LEFT
+            if p.face != want:
+                return RIGHT if want > 0 else LEFT
+            if t - 2 < py < bb + 4 and boss.ground:
+                return B if n % 3 == 0 else 0
+            if py >= bb + 4 and n % 6 == 0:
+                return A
+            return 0
         if close or threat:
             if threat and not close:
                 b |= LEFT if (n // 60) & 1 else RIGHT
@@ -382,6 +416,29 @@ elif scenario.startswith("boss"):
         if isinstance(sc, G.Play):
             if invuln and not sc.player.dead:
                 sc.player.inv = 4
+            if os.getenv("ENTTRACE") and h.frame_no % 400 == 0:
+                print("  f", h.frame_no, "hp", sc.boss_ref.hp if sc.boss_ref else "-", "boss st",
+                      sc.boss.state if sc.boss else "-", "p", sc.player.cx(), sc.player.cy(), "full", sc.player.full,
+                      [(type(e).__name__, e.cx() if hasattr(e, "cx") else e.x, e.cy() if hasattr(e, "cy") else 0) for e in sc.enemies])
+            # ASSIST: with a full mouth, stand at floor level beside the boss
+            if "ASSIST" in (os.getenv("MPDEBUG") or "") and sc.player.full and sc.boss and sc.boss.ground:
+                bb = sc.boss
+                side = 1 if bb.cx() < 64 else -1
+                pl = sc.player
+                pl.x = (bb.cx() + side * 44 - 8) << 4
+                pl.y = (112 - 16) << 4
+                pl.vy = 0
+                pl.face = -side
+            elif ("ASSIST" in (os.getenv("MPDEBUG") or "") and not sc.player.full and sc.boss
+                  and h.frame_no % 60 == 0):
+                pl = sc.player
+                gs = [e for e in sc.enemies if e.inhalable and e.ground]
+                if gs:
+                    e = gs[0]
+                    side = -1 if e.cx() > 64 else 1
+                    pl.x = (e.cx() + side * 24 - 8) << 4
+                    pl.y = (e.cy() - 10) << 4
+                    pl.face = -side
             if sc.boss_ref:
                 log["minhp"] = min(log["minhp"], sc.boss_ref.hp)
             p = sc.player
@@ -408,7 +465,8 @@ elif scenario.startswith("boss"):
     g.lives = 9
     deaths = [0]
     try:
-        g.run(G.Play, (w, 3))
+        import save as SV
+        g.run(G.Play, (w, SV.COUNTS[w] - 1))
     except SystemExit:
         pass
     sc = g.scene

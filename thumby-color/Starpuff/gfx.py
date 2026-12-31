@@ -27,14 +27,18 @@ S_SHARD, S_SHARD2, S_BERRY, S_ONEUP, S_HEART, S_HEART_E, S_CURSOR, S_LOCK, \
 
 
 def load_sheet(path):
+    # one small buffer per frame: avoids needing a large contiguous block
+    # on a fragmented heap
+    out = []
     with open(path, "rb") as f:
         hdr = f.read(3)
         n, w, h = hdr[0], hdr[1], hdr[2]
-        data = bytearray(n * w * h * 2)
-        f.readinto(data)
-    mv = memoryview(data)
-    sz = w * h * 2
-    return [framebuf.FrameBuffer(mv[i * sz:(i + 1) * sz], w, h, RGB565) for i in range(n)]
+        sz = w * h * 2
+        for _ in range(n):
+            buf = bytearray(sz)
+            f.readinto(buf)
+            out.append(framebuf.FrameBuffer(buf, w, h, RGB565))
+    return out
 
 
 def text_c(fb, s, y, c, w=128):

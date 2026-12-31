@@ -37,6 +37,12 @@ PREVIEW = os.path.join(HERE, "preview")
 
 sys.path.insert(0, HERE)
 import art  # noqa: E402
+import art_w5  # noqa: E402
+import art_w6  # noqa: E402
+
+# --world 5,6 rebuilds only those worlds' enemy sheets and stages
+ONLY = (set(int(a) - 1 for a in sys.argv[sys.argv.index("--world") + 1].split(","))
+        if "--world" in sys.argv else set())
 
 KEY = 0xF81F  # transparent key colour (magenta) - must never be produced by art
 T = 16
@@ -88,13 +94,41 @@ WORLDS = [
         ui=((18, 48, 104), (128, 196, 236)),
         stages=["ICICLE WALK", "FROZEN FALLS", "CLOUD CITADEL", "THUNDERHEAD"],
     ),
+    # ---- post-game worlds (unlocked after the Thunderhead ending)
+    dict(
+        name="BUBBLE REEF",
+        sky=(196, 238, 244),
+        tiles=pal((250, 238, 204), (226, 196, 134), (240, 118, 128), (52, 62, 104)),
+        enemy=pal((255, 250, 236), (255, 168, 110), (232, 84, 76), (60, 28, 56)),
+        boss=pal((255, 236, 220), (250, 150, 120), (226, 70, 62), (80, 20, 30)),
+        ui=((52, 62, 104), (226, 196, 134)),
+        water=(36, 116, 196),
+        art=art_w5,
+        stages=["SHALLOW SHOALS", "KELP CURRENTS", "SUNKEN GROTTO", "ABYSS DROP", "KING PINCHER"],
+    ),
+    dict(
+        name="CLOCKWORK KEEP",
+        sky=(88, 72, 70),
+        tiles=pal((208, 188, 156), (150, 128, 108), (230, 180, 64), (36, 24, 28)),
+        enemy=pal((244, 244, 240), (196, 204, 214), (232, 92, 60), (40, 40, 52)),
+        boss=pal((250, 246, 236), (204, 176, 120), (220, 70, 50), (40, 30, 30)),
+        ui=((36, 24, 28), (230, 180, 64)),
+        art=art_w6,
+        stages=["COG COURTYARD", "SWITCH STATION", "CRUMBLE CLOCK", "GEAR GAUNTLET", "GEARHEART"],
+    ),
 ]
 
 # Entity type ids (must match game code: actors.py)
 E_PLAYER, E_FLAME, E_GUY, E_BIRDS, E_DOOR, E_SIGN, E_SHARD, E_BERRY, E_ONEUP, \
-    E_MOVH, E_MOVV, E_HOPPER, E_WALKER, E_BOSS = range(14)
+    E_MOVH, E_MOVV, E_HOPPER, E_WALKER, E_BOSS, E_PUFFER, E_JELLY, E_SAW, E_SPRING = range(18)
 
+# collision codes (must match level.py)
 C_EMPTY, C_SOLID, C_SPIKE, C_ONEWAY = 0, 1, 2, 3
+C_WATER, C_CUR_R, C_CUR_L, C_CUR_UP = 4, 5, 6, 7
+C_CONV_R, C_CONV_L, C_TOG_A, C_TOG_B, C_CRUMBLE, C_SWITCH = 8, 9, 10, 11, 12, 13
+WATERS = (C_WATER, C_CUR_R, C_CUR_L, C_CUR_UP)
+PASSABLE = (C_EMPTY, C_ONEWAY, C_SPIKE) + WATERS
+SOLIDS = (C_SOLID, C_CONV_R, C_CONV_L, C_SWITCH)
 
 
 # --------------------------------------------------------------------------
@@ -163,9 +197,27 @@ def from_rows(rows, colors=None):
 SHEET = Image.open(os.path.join(PUBLIC, "kirby-like.png")).convert("RGBA")
 
 
+CUSTOM = []          # (rows, colors, mirrored) for tile ids >= 100
+CUSTOM_ID = {}
+
+
+def custom(world, name, mirror=False):
+    """Tile id for a world's custom tile (art module TILES[name])."""
+    key = (world["name"], name, mirror)
+    if key not in CUSTOM_ID:
+        mod = world["art"]
+        CUSTOM.append((mod.TILES[name], getattr(mod, "COLORS", None), mirror))
+        CUSTOM_ID[key] = 100 + len(CUSTOM) - 1
+    return CUSTOM_ID[key]
+
+
 def tile(i):
     if i == 90:
         return from_rows(art.SPIKES)
+    if i >= 100:
+        rows, colors, mirror = CUSTOM[i - 100]
+        im = from_rows(rows, colors)
+        return im.transpose(Image.FLIP_LEFT_RIGHT) if mirror else im
     c, r = i % 9, i // 9
     return SHEET.crop((c * T, r * T, c * T + T, r * T + T))
 
@@ -207,9 +259,20 @@ def build_sprites():
     sizes["cloud"] = write_sheet(os.path.join(ASSETS, "cloud.bin"), clouds, 48, 32, with_flip=False)
 
     for wi, w in enumerate(WORLDS):
-        # enemies: 0,1 flame  2,3 guy  4,5 bird  then planks 83..87 (each + flipped)
-        fr = [recolor(tile(i), w["enemy"]) for i in (36, 37, 18, 19, 27, 28)]
+        if ONLY and wi not in ONLY:
+            continue
+        # enemies: 0,1 flame  2,3 guy  4,5 bird  then planks 83..87, then
+        # world-specific extras (each + flipped)
+        mod = w.get("art")
+        fr = []
+        for slot, ids in (("flame", (36, 37)), ("guy", (18, 19)), ("bird", (27, 28))):
+            if mod and slot in mod.ENEMY:
+                fr += [recolor(from_rows(r, mod.COLORS), w["enemy"]) for r in mod.ENEMY[slot]]
+            else:
+                fr += [recolor(tile(i), w["enemy"]) for i in ids]
         fr += [recolor(tile(i), w["tiles"]) for i in (83, 84, 85, 86, 87)]
+        if mod:
+            fr += [recolor(from_rows(r, mod.COLORS), w["enemy"]) for r in mod.EXTRAS]
         sizes["e%d" % wi] = write_sheet(os.path.join(ASSETS, "e%d.bin" % wi), fr, 16, 16)
 
     crown = from_rows(art.CROWN)
@@ -234,6 +297,14 @@ def build_sprites():
         frames.append(im)
     frames += [flash(f) for f in frames]
     sizes["b3"] = write_sheet(os.path.join(ASSETS, "b3.bin"), frames, 48, 32)
+
+    # post-game bosses drawn for the port: frames, then white-flash frames
+    for bi, wi in ((4, 4), (5, 5)):
+        w = WORLDS[wi]
+        bw, bh = w["art"].BOSS["size"]
+        frames = [recolor(from_rows(r, w["art"].COLORS), w["boss"]) for r in w["art"].BOSS["frames"]]
+        frames += [flash(f) for f in frames]
+        sizes["b%d" % bi] = write_sheet(os.path.join(ASSETS, "b%d.bin" % bi), frames, bw, bh)
     return sizes, cloud
 
 
@@ -247,6 +318,8 @@ class LevelSrc:
         self.cl = [[-1] * w for _ in range(h)]
         self.fg = [[-1] * w for _ in range(h)]
         self.coll = [[C_EMPTY] * w for _ in range(h)]
+        self.water = [[False] * w for _ in range(h)]
+        self.ov = [[-1] * w for _ in range(h)]     # overlay tile drawn over water
         self.ents = []
         self.texts = []
         self.boss = None
@@ -320,7 +393,7 @@ def autotile_blocks(L, solid):
             L.fg[y][x] = t
 
 
-def load_ascii(path):
+def load_ascii(path, world):
     lines = open(path).read().splitlines()
     meta = {}
     rows = []
@@ -399,6 +472,39 @@ def load_ascii(path):
                 L.ents.append((E_DOOR, px, py, 0))
             elif ch == "B":
                 L.ents.append((E_BOSS, px, py, L.boss or 0))
+            # ---- world 5/6 mechanics
+            elif ch == "~":
+                L.coll[y][x] = C_WATER
+            elif ch == ">":
+                L.coll[y][x] = C_CUR_R
+                L.ov[y][x] = custom(world, "cur_r")
+            elif ch == "<":
+                L.coll[y][x] = C_CUR_L
+                L.ov[y][x] = custom(world, "cur_r", True)
+            elif ch == "!":
+                L.coll[y][x] = C_CUR_UP
+                L.ov[y][x] = custom(world, "cur_up")
+            elif ch == "o":
+                L.fg[y][x] = custom(world, "coral")
+            elif ch == "u":
+                L.ents.append((E_PUFFER, px, py, 0))
+            elif ch == "j":
+                L.ents.append((E_JELLY, px, py, 0))
+            elif ch == "s":
+                L.ents.append((E_SAW, px, py, 0))
+            elif ch == "T":
+                L.ents.append((E_SPRING, px, py, 0))
+            elif ch in ")(":
+                L.coll[y][x] = C_CONV_R if ch == ")" else C_CONV_L
+                L.fg[y][x] = custom(world, "conveyor", ch == "(")
+            elif ch == "x":
+                L.coll[y][x] = C_TOG_A
+            elif ch == "y":
+                L.coll[y][x] = C_TOG_B
+            elif ch == "X":
+                L.coll[y][x] = C_SWITCH
+            elif ch == "%":
+                L.coll[y][x] = C_CRUMBLE
     # planks (one-way)
     for y, row in enumerate(rows):
         x = 0
@@ -426,6 +532,17 @@ def load_ascii(path):
                     xx, yy = x + j % 3, y + j // 3
                     if xx < w and yy < h:
                         L.cl[yy][xx] = t
+            elif ch == "k":
+                L.bg[y][x] = custom(world, "kelp_top")
+                yy = y + 1
+                while yy < h and not solid[yy][x] and L.coll[yy][x] not in SOLIDS:
+                    L.bg[yy][x] = custom(world, "kelp")
+                    yy += 1
+            elif ch == "G":
+                for j, nm in enumerate(("gear_tl", "gear_tr", "gear_bl", "gear_br")):
+                    xx, yy = x + j % 2, y + j // 2
+                    if xx < w and yy < h:
+                        L.bg[yy][xx] = custom(world, nm)
             elif ch == "i":
                 L.bg[y][x] = 52
                 yy = y + 1
@@ -443,7 +560,29 @@ def load_ascii(path):
                         L.bg[yy][x + dx] = b if first else 81 + dx
                         first = False
                         yy += 1
+    # water: everything open below the @water row, plus explicit pockets
+    wl = int(meta["water"]) if "water" in meta else h + 1
+    for y in range(h):
+        for x in range(w):
+            if y >= wl and L.coll[y][x] == C_EMPTY:
+                L.coll[y][x] = C_WATER
+            if L.coll[y][x] in WATERS or (y >= wl and L.coll[y][x] == C_SPIKE):
+                L.water[y][x] = True
     return L, meta
+
+
+def water_tint(im, water, surface):
+    im = im.copy()
+    px = im.load()
+    a = 0.45
+    for yy in range(T):
+        for xx in range(T):
+            c = px[xx, yy]
+            n = tuple(int(c[i] * (1 - a) + water[i] * a) for i in range(3))
+            if surface and yy < 2:
+                n = tuple(min(255, (v + 255 * 2) // 3) for v in n) if (xx + yy * 3) % 5 else n
+            px[xx, yy] = n + (255,)
+    return im
 
 
 def composite_level(L, world):
@@ -454,14 +593,20 @@ def composite_level(L, world):
     for y in range(L.h):
         for x in range(L.w):
             stack = [L.bg[y][x], L.cl[y][x], L.fg[y][x]]
-            if all(s < 0 for s in stack):
+            wet = L.water[y][x]
+            surface = wet and y > 0 and not L.water[y - 1][x] and L.coll[y - 1][x] not in SOLIDS
+            if all(s < 0 for s in stack) and not wet:
                 continue
-            key = tuple(stack)
+            key = tuple(stack) + (wet, surface, L.ov[y][x])
             if key not in index:
                 im = Image.new("RGBA", (T, T), sky + (255,))
                 for s in stack:
                     if s >= 0:
                         im.alpha_composite(recolor(tile(s), world["tiles"]))
+                if wet:
+                    im = water_tint(im, world["water"], surface)
+                    if L.ov[y][x] >= 0:
+                        im.alpha_composite(recolor(tile(L.ov[y][x]), world["tiles"]))
                 data = img_to_565(im)
                 # identical pixels from a different stack share a tile
                 found = None
@@ -484,6 +629,7 @@ def composite_level(L, world):
 # ~210 px across at constant height.  Use conservative limits.
 AIR_UP = 7      # tiles climbed before the player must land again (measured: 8.2)
 AIR_ACROSS = 9  # tiles moved sideways before the player must land again (measured: 10.4)
+SPRING_UP = 7   # extra tiles of height a spring gives
 
 
 def standable_cells(L):
@@ -491,10 +637,12 @@ def standable_cells(L):
     stand = set()
     for y in range(L.h):
         for x in range(L.w):
-            if L.coll[y][x] in (C_EMPTY, C_ONEWAY, C_SPIKE):
+            if L.coll[y][x] in PASSABLE + (C_TOG_A, C_TOG_B, C_CRUMBLE):
                 below = L.coll[y + 1][x] if y + 1 < L.h else C_EMPTY
-                if below in (C_SOLID, C_ONEWAY):
+                if below in SOLIDS + (C_ONEWAY, C_TOG_A, C_TOG_B, C_CRUMBLE):
                     stand.add((x, y))
+            if L.coll[y][x] in WATERS:
+                stand.add((x, y))       # swimming: unlimited strokes
     for e in L.ents:
         if e[0] in (E_MOVH, E_MOVV):
             tx, ty, rng = e[1] // T, e[2] // T, e[3]
@@ -511,6 +659,7 @@ def reachable(L, goal=None):
     """BFS over (cell, rows climbed, tiles across) with a limited air budget.
     Returns the reachable cells, or with `goal` the cell route to it."""
     stand = standable_cells(L)
+    springs = set((e[1] // T, e[2] // T) for e in L.ents if e[0] == E_SPRING)
     px, py = [(e[1] // T, e[2] // T) for e in L.ents if e[0] == E_PLAYER][0]
     start = (px, py, 0, 0)
     seen = {start}
@@ -528,11 +677,13 @@ def reachable(L, goal=None):
             return path[::-1]
         if (x, y) in stand:
             up, ac = 0, 0
+        if (x, y) in springs:
+            up, ac = -SPRING_UP, 0
         for dx, dy in ((1, 0), (-1, 0), (0, -1), (0, 1)):
             nx, ny = x + dx, y + dy
             if not (0 <= nx < L.w and -1 <= ny < L.h):
                 continue
-            if ny >= 0 and L.coll[ny][nx] not in (C_EMPTY, C_ONEWAY, C_SPIKE):
+            if L.coll[max(0, ny)][nx] not in PASSABLE + (C_TOG_A, C_TOG_B, C_CRUMBLE):
                 continue
             nu = up + (1 if dy < 0 else 0)
             na = ac + (1 if dx else 0)
@@ -560,7 +711,7 @@ def validate(L, name):
     else:
         assert bosses, "%s: boss level without boss" % name
     px, py = players[0][1] // T, players[0][2] // T
-    assert L.coll[py][px] == C_EMPTY, "%s: player starts inside a wall" % name
+    assert L.coll[py][px] in PASSABLE, "%s: player starts inside a wall" % name
     seen = reachable(L)
     for d in doors:
         assert (d[1] // T, d[2] // T) in seen, "%s: exit unreachable" % name
@@ -618,7 +769,8 @@ def preview(L, wi, path):
     dr = ImageDraw.Draw(img)
     names = {E_PLAYER: "P", E_FLAME: "f", E_GUY: "g", E_BIRDS: "b", E_DOOR: "D", E_SIGN: "S",
              E_SHARD: "*", E_BERRY: "+", E_ONEUP: "1", E_MOVH: "M", E_MOVV: "V",
-             E_HOPPER: "h", E_WALKER: "w", E_BOSS: "B"}
+             E_HOPPER: "h", E_WALKER: "w", E_BOSS: "B", E_PUFFER: "u", E_JELLY: "j",
+             E_SAW: "s", E_SPRING: "T"}
     for e in L.ents:
         dr.rectangle((e[1], e[2], e[1] + 15, e[2] + 15), outline=(0, 160, 0))
         dr.text((e[1] + 4, e[2] + 2), names[e[0]], fill=(0, 100, 0))
@@ -630,6 +782,10 @@ def preview(L, wi, path):
                 dr.line((x * T, y * T, x * T + 15, y * T), fill=(0, 200, 255))
             elif L.coll[y][x] == C_SPIKE:
                 dr.rectangle((x * T, y * T + 8, x * T + 15, y * T + 15), outline=(255, 0, 0))
+            elif L.coll[y][x] in (C_TOG_A, C_TOG_B, C_CRUMBLE, C_SWITCH):
+                col = {C_TOG_A: (230, 40, 40), C_TOG_B: (40, 80, 230), C_CRUMBLE: (150, 100, 60),
+                       C_SWITCH: (255, 200, 0)}[L.coll[y][x]]
+                dr.rectangle((x * T + 1, y * T + 1, x * T + 14, y * T + 14), outline=col, width=2)
     img.save(path)
 
 
@@ -643,8 +799,11 @@ ORIG2_SIGNS = ["HOLD B TO INHALE|PRESS B AGAIN|TO SPIT A STAR!"]
 
 def stage_sources():
     """Yield (world, stage, LevelSrc, music) for all 16 stages."""
-    for wi in range(4):
-        for si in range(4):
+    for wi in range(len(WORLDS)):
+        if ONLY and wi not in ONLY:
+            continue
+        n = len(WORLDS[wi]["stages"])
+        for si in range(n):
             fn = os.path.join(HERE, "levels", "w%d-%d.txt" % (wi + 1, si + 1))
             if wi == 0 and si == 0:
                 L = load_tiled("level-1", ORIG1_EXTRA, ORIG1_SIGNS)
@@ -652,11 +811,12 @@ def stage_sources():
                 L = load_tiled("level-2", ORIG2_EXTRA, ORIG2_SIGNS)
                 L.fg[9][2] = 70  # tutorial sign on the starting ledge
             elif os.path.exists(fn):
-                L, _ = load_ascii(fn)
+                L, _ = load_ascii(fn, WORLDS[wi])
             else:
                 print("  (missing %s)" % fn)
                 continue
-            music = 5 if si == 3 else wi + 1
+            boss = si == n - 1
+            music = (5, 5, 5, 5, 5, 12)[wi] if boss else (1, 2, 3, 4, 10, 11)[wi]
             yield wi, si, L, music
 
 

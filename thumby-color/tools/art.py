@@ -267,3 +267,88 @@ CLOUD_FACE_ANGRY = [
     "......................KrrrrrK...................",
     ".......................KKKKK....................",
 ]
+
+
+# ---------------------------------------------------------------------------
+# Tiny raster canvas for building larger / round sprites as ASCII rows.
+class Canvas:
+    def __init__(self, w, h):
+        self.w, self.h = w, h
+        self.g = [["."] * w for _ in range(h)]
+
+    def px(self, x, y, ch):
+        if 0 <= x < self.w and 0 <= y < self.h:
+            self.g[y][x] = ch
+
+    def ellipse(self, cx, cy, rx, ry, fill, edge=None):
+        for y in range(self.h):
+            for x in range(self.w):
+                dx = (x + 0.5 - cx) / rx
+                dy = (y + 0.5 - cy) / ry
+                d = dx * dx + dy * dy
+                if d <= 1.0:
+                    inner_dx = (x + 0.5 - cx) / max(0.5, rx - 1)
+                    inner_dy = (y + 0.5 - cy) / max(0.5, ry - 1)
+                    on_edge = inner_dx * inner_dx + inner_dy * inner_dy > 1.0
+                    self.g[y][x] = edge if (edge and on_edge) else fill
+
+    def rect(self, x0, y0, x1, y1, fill, edge=None):
+        for y in range(y0, y1 + 1):
+            for x in range(x0, x1 + 1):
+                e = edge and (x in (x0, x1) or y in (y0, y1))
+                self.px(x, y, edge if e else fill)
+
+    def line(self, x0, y0, x1, y1, ch):
+        n = max(abs(x1 - x0), abs(y1 - y0), 1)
+        for i in range(n + 1):
+            self.px(round(x0 + (x1 - x0) * i / n), round(y0 + (y1 - y0) * i / n), ch)
+
+    def blit(self, rows, x0, y0):
+        for y, row in enumerate(rows):
+            for x, ch in enumerate(row):
+                if ch != ".":
+                    self.px(x0 + x, y0 + y, ch)
+
+    def rows(self):
+        return ["".join(r) for r in self.g]
+
+
+def gear_rows(size, r_out, r_in, teeth, phase, body, edge, hole_r=0, hole=".", hi=None, sharp=False):
+    """Rasterise a gear / saw blade into ASCII rows."""
+    import math
+    c = size / 2.0
+    out = []
+    for y in range(size):
+        row = ""
+        for x in range(size):
+            dx, dy = x + 0.5 - c, y + 0.5 - c
+            r = math.hypot(dx, dy)
+            a = math.atan2(dy, dx) + phase
+            if sharp:
+                f = (a * teeth / (2 * math.pi)) % 1.0
+                lim = r_in + (r_out - r_in) * (1 - f)
+            else:
+                lim = r_out if math.cos(a * teeth) > 0.2 else r_in
+            if r < hole_r:
+                row += hole
+            elif r <= lim:
+                if r > lim - 1.1 or r < hole_r + 1:
+                    row += edge
+                elif hi and dx + dy < -c * 0.5:
+                    row += hi
+                else:
+                    row += body
+            else:
+                row += "."
+        out.append(row)
+    return out
+
+
+def rot90(rows):
+    """Rotate ASCII rows 90 degrees clockwise."""
+    h = len(rows)
+    return ["".join(rows[h - 1 - y][x] for y in range(h)) for x in range(len(rows[0]))]
+
+
+def flip_rows(rows):
+    return [r[::-1] for r in rows]

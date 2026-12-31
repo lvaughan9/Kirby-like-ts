@@ -2,7 +2,7 @@
 
 > **Thumby Color port:** see [`thumby-color/`](thumby-color/README.md) for *Starpuff*,
 > a MicroPython port of this game for the TinyCircuits Thumby Color, expanded to
-> 4 worlds, 16 stages, bosses, menus, music and save data.
+> 6 worlds, 26 stages, 6 bosses, menus, music and save data.
 
 ![game preview](preview.png)
 

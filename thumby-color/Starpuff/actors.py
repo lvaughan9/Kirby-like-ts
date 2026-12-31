@@ -3,13 +3,13 @@
 # uses whole pixels.  Behaviour follows the original TypeScript game
 # (src/entities.ts) with additions for the larger game.
 from hal import UP, DOWN, LEFT, RIGHT, A, B
-from level import move
+from level import move, C_CUR_R, C_CUR_L, C_CUR_UP, C_CONV_R, C_CONV_L, C_CRUMBLE, C_SWITCH
 from wdata import KEY
 import gfx
 
 # entity type ids (match tools/build_assets.py)
 E_PLAYER, E_FLAME, E_GUY, E_BIRDS, E_DOOR, E_SIGN, E_SHARD, E_BERRY, E_ONEUP, \
-    E_MOVH, E_MOVV, E_HOPPER, E_WALKER, E_BOSS = range(14)
+    E_MOVH, E_MOVV, E_HOPPER, E_WALKER, E_BOSS, E_PUFFER, E_JELLY, E_SAW, E_SPRING = range(18)
 
 G = 9            # gravity  (1/16 px per frame^2)
 MAXFALL = 64
@@ -19,12 +19,23 @@ AIRJUMP = 64
 MAX_JUMPS = 10   # original: k.doubleJump(10)
 MAX_HP = 4
 INV_FRAMES = 60
+# underwater
+SWIM = 44        # each A press is a stroke upward (unlimited)
+G_WATER = 3
+MAXSINK = 22
+CURRENT = 12     # sideways push of a current (1/16 px per frame)
+CONVEYOR = 12
+SPRING = 180     # spring launch speed (~7 tiles)
 
 # enemy sheet frame bases (each frame has a flipped twin at +1)
 F_FLAME = 0
 F_GUY = 4
 F_BIRD = 8
 F_PLANK = 12
+# world-specific extra frames (enemy sheet index = 2 * frame)
+X_PUFFBIG, X_JELLY, X_CLAW, X_BUBBLE = 22, 24, 28, 32           # world 5
+X_SAW, X_SPRING, X_TOGA_ON, X_TOGA_OFF, X_TOGB_ON, X_TOGB_OFF, \
+    X_CRUMBLE, X_SWITCH_A, X_SWITCH_B, X_GEAR = 22, 26, 30, 32, 34, 36, 38, 42, 44, 46  # world 6
 
 
 def overlap(a, b):
@@ -76,6 +87,8 @@ class Player(Body):
         self.ground = False
         self.wall = 0
         self.frozen = False
+        self.wet = 0
+        self.carry = 0
 
     def zone(self):
         """Inhale area in front of the mouth."""
@@ -114,8 +127,16 @@ class Player(Body):
                 vx = spd
                 self.face = 1
             self.vx = vx
-        # jump / float (multi-jump, as in the original)
-        if pressed & A:
+        self.wet = lvl.water_at(self.cx(), self.cy())
+        if self.wet:
+            self.vx = self.vx * 3 // 4
+        self.vx += self.carry
+        # jump / float (multi-jump, as in the original); swim strokes in water
+        if pressed & A and self.wet:
+            self.vy = -SWIM
+            self.jumps = 0
+            g.audio.sfx("swim")
+        elif pressed & A:
             if self.ground:
                 self.vy = -JUMP
                 self.jumps = 1
@@ -139,11 +160,31 @@ class Player(Body):
         if self.spit_t:
             self.spit_t -= 1
         # gravity + tile collision
-        self.vy += G
-        if self.vy > MAXFALL:
-            self.vy = MAXFALL
+        if self.wet:
+            self.vy += G_WATER
+            if self.vy > MAXSINK:
+                self.vy = MAXSINK
+            w = self.wet
+            if w == C_CUR_R:
+                self.vx += CURRENT
+            elif w == C_CUR_L:
+                self.vx -= CURRENT
+            elif w == C_CUR_UP:
+                self.vy = max(-40, self.vy - 7)
+            if (g.t & 15) == 0:
+                g.parts.append([self.cx() + 4 * self.face, (self.y >> 4) + 4, 0, -1, 16, gfx.WHITE])
+        else:
+            self.vy += G
+            if self.vy > MAXFALL:
+                self.vy = MAXFALL
         prev_feet = (self.y >> 4) + self.oy + self.hh
+        rising = self.vy < 0
         move(self, lvl)
+        if rising and self.vy == 0:
+            # bumped a ceiling: switch blocks flip everything
+            t = (self.y >> 4) + self.oy - 1
+            if lvl.cell(self.cx() >> 4, t >> 4) == C_SWITCH:
+                g.toggle()
         # moving platforms (one-way from above)
         if self.vy >= 0 and g.platforms:
             l, t, r, b = self.box()
@@ -155,8 +196,19 @@ class Player(Body):
                     self.ground = True
                     self.ride = p
                     break
+        self.carry = 0
         if self.ground:
             self.jumps = 0
+            l, t, r, b = self.box()
+            fy = (b + 2) >> 4
+            for fx in (l >> 4, r >> 4):
+                v = lvl.cell(fx, fy)
+                if v == C_CONV_R:
+                    self.carry = CONVEYOR
+                elif v == C_CONV_L:
+                    self.carry = -CONVEYOR
+                elif v == C_CRUMBLE and lvl.crumble(fx, fy):
+                    g.audio.sfx("crumble")
         if self.y < -(24 << 4):
             self.y = -(24 << 4)
             if self.vy < 0:
@@ -248,6 +300,8 @@ class Star:
         self.x += self.vx
         self.life -= 1
         lvl = g.level
+        if lvl.cell((self.x + 8) >> 4, (self.y + 8) >> 4) == C_SWITCH:
+            g.toggle()
         if self.life <= 0 or lvl.solid_at(self.x + 8, self.y + 8):
             self.alive = False
             g.puff(self.x + 8, self.y + 8, gfx.GOLD)
@@ -408,7 +462,8 @@ class Walker(Guy):
             ahead = self.cx() + 8 * self.face
             foot = (self.y >> 4) + self.oy + self.hh + 2
             lvl = g.level
-            if self.wall or lvl.cell(ahead >> 4, foot >> 4) == 0:
+            v = lvl.cell(ahead >> 4, foot >> 4)
+            if self.wall or not (lvl.S[v] or v == 3):
                 self.face = -self.face
         self.vx = self.speed * self.face
 
@@ -672,3 +727,123 @@ class Platform:
         fb.blit(s[F_PLANK + 4], x + 16, y, KEY)
         fb.blit(s[F_PLANK + 6], x + 32, y, KEY)
         fb.blit(s[F_PLANK + 8], x + 48, y, KEY)
+
+
+# ---------------------------------------------------------------------------
+# World 5 / 6 additions
+class Puffer(Enemy):
+    """Bubble Reef: swims after you and puffs up into a spiky ball now and then.
+    Puffed up it can't be inhaled."""
+    frame = F_FLAME
+    gravity = False
+    ox = 2
+    oy = 4
+    hw = 12
+    hh = 9
+
+    def ai(self, g):
+        p = g.player
+        self.st += 1
+        big = self.st % 150 > 100
+        self.inhalable = not big
+        self.oy = 1 if big else 4
+        self.hh = 14 if big else 9
+        if big:
+            self.vx = 0
+            self.vy = 0
+            return
+        dx = p.cx() - self.cx()
+        dy = p.cy() - self.cy()
+        if abs(dx) < 96 and abs(dy) < 64:
+            self.face = 1 if dx > 0 else -1
+            self.vx = 6 * self.face
+            self.vy = 4 if dy > 4 else -4 if dy < -4 else 0
+        else:
+            self.vx = 0
+            self.vy = 2 if (self.st >> 5) & 1 else -2
+        if g.level.solid_at(self.cx() + 8 * self.face, self.cy()):
+            self.vx = 0
+        if g.level.solid_at(self.cx(), self.cy() + (8 if self.vy > 0 else -6)):
+            self.vy = 0
+
+    def draw(self, fb, cx, cy, g):
+        if not self.inhalable:
+            f = X_PUFFBIG + (1 if self.face > 0 else 0)
+            if self.st % 150 < 106 and (self.st & 2):
+                f = self.frame + (1 if self.face > 0 else 0)
+        else:
+            f = self.frame + (((g.t >> 3) & 1) << 1) + (1 if self.face > 0 else 0)
+        fb.blit(g.esheet[f], (self.x >> 4) - cx, (self.y >> 4) - cy, KEY)
+
+
+class Jelly(Enemy):
+    """Bubble Reef: drifts and pulses.  Too stingy to inhale - shoot it."""
+    inhalable = False
+    gravity = False
+    ox = 2
+    oy = 1
+    hw = 12
+    hh = 12
+
+    def __init__(self, px, py):
+        Enemy.__init__(self, px, py)
+        self.base = py
+
+    def ai(self, g):
+        self.st += 1
+        ph = self.st % 64
+        off = ph if ph < 32 else 63 - ph
+        self.y = (self.base - 12 + (off * 3 >> 2)) << 4
+        p = g.player
+        dx = p.cx() - self.cx()
+        if abs(dx) < 80 and (self.st & 3) == 0:
+            nx = self.x + (8 if dx > 0 else -8)
+            if not g.level.solid_at((nx >> 4) + 8, self.cy()):
+                self.x = nx
+        self.vx = 0
+        self.vy = 0
+
+    def draw(self, fb, cx, cy, g):
+        f = X_JELLY + (2 if (self.st % 64) < 32 else 0)
+        fb.blit(g.esheet[f], (self.x >> 4) - cx, (self.y >> 4) - cy, KEY)
+
+
+class Saw(Walker):
+    """Clockwork Keep: a rolling sawblade.  Can't be inhaled; stars bounce off."""
+    inhalable = False
+    starkill = False
+    speed = 22
+    ox = 2
+    oy = 2
+    hw = 12
+    hh = 14
+
+    def draw(self, fb, cx, cy, g):
+        fb.blit(g.esheet[X_SAW + ((g.t >> 1) & 1) * 2], (self.x >> 4) - cx, (self.y >> 4) - cy, KEY)
+
+
+class Spring:
+    """Clockwork Keep: bounce pad.  Land on it to be launched high."""
+
+    def __init__(self, px, py):
+        self.x = px
+        self.y = py
+        self.t = 0
+
+    def update(self, g):
+        if self.t:
+            self.t -= 1
+        p = g.player
+        if p.dead or p.vy < 0:
+            return
+        l, t, r, b = p.box()
+        if r >= self.x + 2 and l <= self.x + 13 and self.y + 6 <= b <= self.y + 14:
+            p.y = (self.y + 7 - p.oy - p.hh) << 4
+            p.vy = -SPRING
+            p.jumps = 1
+            p.ground = False
+            self.t = 8
+            g.audio.sfx("boing")
+
+    def draw(self, fb, cx, cy, g):
+        fb.blit(g.esheet[X_SPRING + (2 if self.t else 0)], self.x - cx, self.y - cy, KEY)
