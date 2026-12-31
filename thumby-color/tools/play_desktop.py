@@ -157,13 +157,19 @@ class DesktopHAL:
         self.save_path = os.path.join(HERE, "..", ".desktop_save.dat")
         self.mute = mute
         self.audio_ok = False
-        self.chans = [None, None]
-        self.cur = [0, 0]
+        self.cur = [0, 0, 0]
+        self.wavs = {}
+        self.wav_next = 0
         if not mute:
             try:
                 pygame.mixer.init(22050, -16, 1, 256)
+                pygame.mixer.set_num_channels(8)
                 self.audio_ok = True
                 self.sounds = {}
+                sfx_dir = os.path.join(GAME, "sfx")
+                for name in os.listdir(sfx_dir):
+                    if name.endswith(".wav"):
+                        self.wavs[name[:-4]] = pygame.mixer.Sound(os.path.join(sfx_dir, name))
             except Exception:
                 self.audio_ok = False
         k = pygame
@@ -187,16 +193,31 @@ class DesktopHAL:
                 b |= bit
         return self.fb, b
 
-    def _square(self, f):
+    def _sine(self, f):
+        """Looping sine like the Thumby Color's ToneSoundResource."""
         f = int(f)
         if f not in self.sounds:
             import array
+            import math
             rate = 22050
-            n = max(1, rate // f)
-            half = n // 2
-            wave = array.array("h", [3000] * half + [-3000] * (n - half))
-            self.sounds[f] = self.pg.mixer.Sound(buffer=wave.tobytes() * max(1, 2000 // n))
+            cycles = max(1, round(f * 0.1))          # ~0.1 s, whole cycles
+            n = int(round(rate * cycles / f))
+            wave = array.array("h", [int(14000 * math.sin(2 * math.pi * cycles * i / n))
+                                     for i in range(n)])
+            self.sounds[f] = self.pg.mixer.Sound(buffer=wave.tobytes())
         return self.sounds[f]
+
+    def sfx_ready(self):
+        return bool(self.wavs)
+
+    def sfx(self, name, vol):
+        snd = self.wavs.get(name)
+        if snd is None:
+            return
+        c = self.pg.mixer.Channel(3 + self.wav_next)
+        self.wav_next ^= 1
+        c.set_volume(min(1.0, vol))
+        c.play(snd)
 
     def tone(self, ch, freq, vol):
         if not self.audio_ok:
@@ -210,7 +231,7 @@ class DesktopHAL:
             c.stop()
         else:
             c.set_volume(min(1.0, vol * 2))
-            c.play(self._square(f), loops=-1)
+            c.play(self._sine(f), loops=-1)
 
     def rumble(self, v):
         pass

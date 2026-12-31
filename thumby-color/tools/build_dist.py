@@ -104,8 +104,14 @@ def main():
             shutil.copy2(os.path.join(SRC, "assets", name), os.path.join(OUT, "assets", name))
             assets += os.path.getsize(os.path.join(SRC, "assets", name))
 
+    os.makedirs(os.path.join(OUT, "sfx"))
+    for name in sorted(os.listdir(os.path.join(SRC, "sfx"))):
+        if name.endswith(".wav"):
+            shutil.copy2(os.path.join(SRC, "sfx", name), os.path.join(OUT, "sfx", name))
+            assets += os.path.getsize(os.path.join(SRC, "sfx", name))
+
     print("code: %d KB of source -> %d KB on the device" % (src_bytes // 1024, out_bytes // 1024))
-    print("assets: %d KB; total %d KB" % (assets // 1024, (assets + out_bytes) // 1024 + 3))
+    print("assets + sound: %d KB; total %d KB" % (assets // 1024, (assets + out_bytes) // 1024 + 3))
     if check:
         ok = os.path.isdir(DIST) and same_tree(OUT, DIST)
         shutil.rmtree(os.path.dirname(OUT))

@@ -110,9 +110,42 @@ SFX = {
 }
 
 
+def _harmony(melody, beat):
+    """Second voice: on every beat, hold the melody note an octave lower.
+    Octave doubling is always consonant and fills out the sound; notes that
+    would drop below ~200 Hz are left out (the tiny speaker can't play them)."""
+    out = []
+    t = 0
+    idx = 0
+    pos = 0          # time at which melody[idx] starts
+    total = sum(d for _, d in melody)
+    while t < total:
+        while pos + melody[idx][1] <= t:
+            pos += melody[idx][1]
+            idx += 1
+        f = melody[idx][0] // 2
+        if f < 200:
+            f = 0
+        d = min(beat, total - t)
+        if out and out[-1][0] == f:
+            out[-1] = (f, out[-1][1] + d)
+        else:
+            out.append((f, d))
+        t += d
+    return out
+
+
+# Sound effect names that may be retriggered every few frames (don't restart
+# them while they are still playing).
+NO_RESTART = ("inhale", "swim")
+
+
 class Audio:
-    MUSIC_VOL = 0.18
-    SFX_VOL = 0.3
+    MELODY_VOL = 0.42
+    HARMONY_VOL = 0.2
+    SFX_VOL = 0.55       # pre-rendered WAV effects
+    TONE_SFX_VOL = 0.45  # tone fallback (backends without WAV playback)
+    DUCK = 0.55          # music level while an effect plays (no clipping)
 
     def __init__(self, hal):
         self.hal = hal
@@ -121,11 +154,15 @@ class Audio:
         self._songs = {}
         self.song_id = -1
         self.song = None
-        self.si = 0
-        self.st = 0
+        self.voices = None
+        self.cur = [0, 0]      # index per voice
+        self.left = [0, 0]     # frames left on current note per voice
+        self.wav = hasattr(hal, "sfx") and hal.sfx_ready()
         self.fx = None
         self.fi = 0
         self.ft = 0
+        self.fx_name = None
+        self.fx_t = 0
 
     def play(self, sid):
         if sid == self.song_id:
@@ -133,12 +170,16 @@ class Audio:
         self.song_id = sid
         if sid < 0:
             self.song = None
+            self.voices = None
             return
         if sid not in self._songs:
-            self._songs = {sid: _parse(SONGS[sid])}  # keep only one parsed song
-        self.song = self._songs[sid]
-        self.si = 0
-        self.st = 0
+            mel = _parse(SONGS[sid])
+            # keep only one parsed song around
+            self._songs = {sid: (mel, _harmony(mel, SONGS[sid][0] * 2))}
+        self.voices = self._songs[sid]
+        self.song = self.voices[0]
+        self.cur = [0, 0]
+        self.left = [self.voices[0][0][1], self.voices[1][0][1]]
 
     def stop(self):
         self.play(-1)
@@ -146,33 +187,58 @@ class Audio:
     def sfx(self, name):
         if not self.sfx_on:
             return
+        if name in NO_RESTART and self.fx_name == name and self.fx_t > 0:
+            return
+        self.fx_name = name
+        self.fx_t = len(SFX[name]) and sum(d for _, d in SFX[name])
+        if self.wav:
+            self.hal.sfx(name, self.SFX_VOL)
+            return
         self.fx = SFX[name]
         self.fi = 0
         self.ft = 0
 
+    def _voice(self, v):
+        """Frequency for voice v this frame, advancing its sequence."""
+        notes = self.voices[v]
+        i = self.cur[v]
+        if i >= len(notes):
+            return 0
+        f, d = notes[i]
+        left = self.left[v]
+        self.left[v] = left - 1
+        if left - 1 <= 0:
+            i += 1
+            if i >= len(notes) and self.song_id not in NO_LOOP:
+                i = 0
+            self.cur[v] = i
+            if i < len(notes):
+                self.left[v] = notes[i][1]
+        # short gap before a repeated note so it is heard as a new note
+        if left == 1 and d > 2 and i < len(notes) and notes[i][0] == f:
+            return 0
+        return f
+
     def update(self):
         hal = self.hal
-        # music voice
-        f = 0
-        s = self.song
-        if s is not None and self.music_on:
-            if self.si >= len(s):
-                if self.song_id in NO_LOOP:
-                    self.song = None
-                    s = None
-                else:
-                    self.si = 0
-            if s is not None:
-                f, d = s[self.si]
-                self.st += 1
-                if self.st >= d:
-                    self.st = 0
-                    self.si += 1
-                # short gap at the end of each note for articulation
-                elif self.st == d - 1 and d > 2:
-                    f = 0
-        hal.tone(0, f, self.MUSIC_VOL)
-        # effect voice
+        if self.fx_t > 0:
+            self.fx_t -= 1
+        duck = self.DUCK if self.fx_t > 0 else 1.0
+        # music: melody + harmony
+        f0 = f1 = 0
+        if self.voices is not None:
+            f0 = self._voice(0)
+            f1 = self._voice(1)
+            if self.cur[0] >= len(self.voices[0]):
+                self.voices = None
+                self.song = None
+        if not self.music_on:
+            f0 = f1 = 0
+        hal.tone(0, f0, self.MELODY_VOL * duck)
+        hal.tone(1, f1, self.HARMONY_VOL * duck)
+        # tone-based effects (fallback)
+        if self.wav:
+            return
         f = 0
         fx = self.fx
         if fx is not None:
@@ -183,7 +249,7 @@ class Audio:
                 self.fi += 1
                 if self.fi >= len(fx):
                     self.fx = None
-        hal.tone(1, f, self.SFX_VOL)
+        hal.tone(2, f, self.TONE_SFX_VOL)
 
     def song_done(self):
         return self.song is None

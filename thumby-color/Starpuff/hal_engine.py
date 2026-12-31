@@ -10,6 +10,10 @@ import engine_draw
 import engine_io
 import engine_audio
 from engine_resources import ToneSoundResource
+try:
+    from engine_resources import WaveSoundResource
+except ImportError:
+    WaveSoundResource = None
 
 from hal import UP, DOWN, LEFT, RIGHT, A, B, LB, RB, MENU, FPS
 
@@ -24,16 +28,19 @@ class HAL:
             (engine_io.RIGHT, RIGHT), (engine_io.A, A), (engine_io.B, B),
             (engine_io.LB, LB), (engine_io.RB, RB), (engine_io.MENU, MENU),
         )
+        # channels 0-1: music voices (tones); 2-3: sound effects (WAV), or
+        # channel 2 as a tone if the WAV effects are missing
         self._tones = []
         self._chans = []
-        self._freq = [0, 0]
-        for ch in (0, 1):
+        self._freq = [0, 0, 0]
+        for ch in (0, 1, 2):
             t = ToneSoundResource()
             t.frequency = 440
             c = engine_audio.play(t, ch, True)
             c.gain = 0.0
             self._tones.append(t)
             self._chans.append(c)
+        self._load_sfx()
         self._save = None
         try:
             import engine_save
@@ -53,6 +60,40 @@ class HAL:
             if btn.is_pressed:
                 b |= bit
         return engine_draw.back_fb(), b
+
+    def _load_sfx(self):
+        """Load every effect once.  WaveSoundResource copies the samples into
+        the engine's flash scratch area, which is only reclaimed when the game
+        restarts, so effects must never be loaded twice."""
+        self._wav = {}
+        self._wav_next = 0
+        if WaveSoundResource is None:
+            return
+        try:
+            import os
+            names = os.listdir("sfx")
+        except OSError:
+            return
+        for name in names:
+            if name.endswith(".wav"):
+                try:
+                    self._wav[name[:-4]] = WaveSoundResource("sfx/" + name)
+                except Exception:
+                    pass
+
+    def sfx_ready(self):
+        return bool(self._wav)
+
+    def sfx(self, name, vol):
+        res = self._wav.get(name)
+        if res is None:
+            return
+        ch = 2 + self._wav_next
+        self._wav_next ^= 1
+        if ch == 2:
+            self._chans[2].gain = 0.0   # channel 2's fallback tone is unused
+        c = engine_audio.play(res, ch, False)
+        c.gain = vol
 
     def tone(self, ch, freq, vol):
         c = self._chans[ch]
@@ -89,6 +130,11 @@ class HAL:
     def shutdown(self):
         for c in self._chans:
             c.gain = 0.0
+        for ch in (2, 3):
+            try:
+                engine_audio.stop(ch)
+            except Exception:
+                pass
         engine_io.rumble(0)
 
 

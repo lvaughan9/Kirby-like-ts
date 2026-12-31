@@ -123,8 +123,11 @@ elif scenario == "fuzz":
                             b |= DOWN
                         held[0] = b
                     return held[0] | (A if n % 9 == 0 and n & 64 else 0)
+                g = None          # free the previous game first, as on the device
+                gc.collect()
                 g = run(G.Play, (w, s), frames=900, inp=inp)
                 total += 900
+                g = None
                 gc.collect()
             print("fuzz ok", w, s, "mem free", gc.mem_free())
     print("fuzz frames", total)

@@ -36,7 +36,9 @@ game:
 - **Options**: music, sound effects and rumble on/off, plus erase save.
   Progress saves automatically.
 - **Original chiptune music** for each world, the bosses, the map and the
-  endings.
+  endings, in two voices: the melody plus an octave-lower harmony voice.
+  Sound effects are pre-rendered WAVs with smooth pitch sweeps, pulse and
+  triangle tones, and noise for impacts.
 
 ## Controls
 
@@ -71,10 +73,27 @@ The plain `Starpuff/` source folder also works if you copy it instead; it
 just starts slower and needs more memory. Don't mix the two in one folder:
 MicroPython loads a `.py` file in preference to the `.mpy` next to it.
 
-Then start **Starpuff** from the launcher. The game draws through
-`engine_draw.back_fb()`, reads buttons through `engine_io`, plays tones on
-two `engine_audio` channels, rumbles with `engine_io.rumble` and saves
-through `engine_save` (`hal_engine.py`).
+Then start **Starpuff** from the launcher. `hal_engine.py` is the bridge to
+the official engine:
+
+- **Graphics:** draws through `engine_draw.back_fb()`.
+- **Buttons:** reads them through `engine_io`.
+- **Music:** two tone channels (0 and 1).
+- **Sound effects:** WAV files from `sfx/`, on channels 2 and 3.
+- **Rumble:** `engine_io.rumble`.
+- **Saves:** `engine_save`.
+
+**About the sound.** The engine's tone generator is a sine wave that fades
+out and back in for about 9 ms whenever its pitch changes. Effects made from
+fast pitch sweeps therefore come out choppy, so they are pre-rendered as
+8-bit 11 kHz WAVs instead. The 25 effects total 89 KB and load once at
+start-up into the engine's flash scratch area, which uses no game RAM. The
+speaker is driven by a 512-level PWM, so the mix is set to use most of that
+range. The music then gets about 320 levels instead of 90, which sounds
+cleaner, and it ducks while an effect plays so the sum never clips.
+
+Mainline MicroPython has a single square-wave PWM pin, so it plays the
+melody and tone versions of the effects instead.
 
 ### Mainline MicroPython (github.com/micropython/micropython)
 
@@ -116,6 +135,7 @@ thumby-color/
     audio.py           tone sequencer, music and sound effects
     save.py            progress and settings
     assets/            generated sprite sheets and levels (RGB565)
+    sfx/               generated sound effects (8-bit WAV)
   tools/
     build_assets.py    regenerates Starpuff/assets from ../public + levels/
     levels/            stage sources (see levels/README.md)
@@ -124,6 +144,7 @@ thumby-color/
     mp_run.py          headless test scenarios for the MicroPython unix port
     play_desktop.py    play on a computer (CPython + pygame)
     build_dist.py      compiles Starpuff/ into dist/Starpuff/ with mpy-cross
+    build_audio.py     renders Starpuff/sfx/*.wav (+ listening previews)
   mainline_main.py     /main.py for mainline MicroPython
 ```
 
@@ -141,6 +162,24 @@ newer). The Thumby Color firmware is MicroPython 1.24, which reads version
 6.3 files. `main.py` stays as source because the launcher runs it as a
 script. `swap16.py` (fast native code for the mainline backend) also stays
 as source, so it's compiled on the device for that device's CPU.
+
+## Rebuilding the sound effects
+
+```sh
+python3 thumby-color/tools/build_audio.py
+```
+
+This renders `Starpuff/sfx/*.wav` from the effect timelines in
+`Starpuff/audio.py`. It also writes listening previews to
+`tools/preview/audio/`:
+
+- 16-bit copies of every effect.
+- `_before` versions of a few effects, as the old tone engine played them.
+- `music_NN_before.wav` / `music_NN_after.wav` for every song. These imitate
+  the device's output (the sine fades and the 9-bit PWM) with the old and
+  new music settings.
+
+Rebuild `dist/` afterwards.
 
 ## Rebuilding assets
 

@@ -14,7 +14,7 @@ class HAL:
         self.input = None        # callable(frame_no) -> buttons, set by tests
         self.on_frame = None     # callable(hal) called before each frame
         self.max_frames = 0      # 0 = unlimited
-        self.tones = [(0, 0), (0, 0)]
+        self.tones = [(0, 0), (0, 0), (0, 0)]
         self.store = None
         self.rumbled = 0
 

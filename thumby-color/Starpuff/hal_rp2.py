@@ -44,7 +44,7 @@ class HAL:
         self._pwm = PWM(Pin(PIN_AUDIO))
         self._pwm.duty_u16(0)
         self._freq = 0
-        self._tone_state = [(0, 0), (0, 0)]
+        self._tone_state = [(0, 0), (0, 0), (0, 0)]
         self._rumble = PWM(Pin(PIN_RUMBLE))
         self._rumble.freq(20000)
         self._rumble.duty_u16(0)
@@ -198,9 +198,10 @@ class HAL:
 
     # ---------------------------------------------------------------- audio
     def tone(self, ch, freq, vol):
-        # one PWM pin: sound effects take priority over music
+        # one PWM pin: sound effects (2) take priority over the melody (0);
+        # the harmony voice (1) is dropped
         self._tone_state[ch] = (freq, vol)
-        f, v = self._tone_state[1]
+        f, v = self._tone_state[2]
         if f <= 0 or v <= 0:
             f, v = self._tone_state[0]
         if f <= 0 or v <= 0:
