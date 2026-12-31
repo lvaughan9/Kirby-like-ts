@@ -637,9 +637,10 @@ class Item:
     def draw(self, fb, cx, cy, g):
         bob = 1 if (g.t >> 4) & 1 else 0
         if self.kind == E_SHARD:
-            if g.had_shard(self.arg) and (g.t & 4):
-                return
-            f = gfx.S_SHARD2 if (g.t >> 3) & 1 else gfx.S_SHARD
+            if g.had_shard(self.arg):
+                f = gfx.S_SHARD_E      # already collected on an earlier run
+            else:
+                f = gfx.S_SHARD2 if (g.t >> 3) & 1 else gfx.S_SHARD
         elif self.kind == E_BERRY:
             f = gfx.S_BERRY
         else:

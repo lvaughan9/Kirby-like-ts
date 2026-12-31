@@ -366,8 +366,13 @@ def load_tiled(name, extra_ents=(), sign_texts=()):
         for grid in (L.bg, L.cl, L.fg, L.coll):
             grid.pop()
         L.h -= 1
+    shard_i = 0
     for e in extra_ents:
-        L.ents.append((e[0], e[1] * T, e[2] * T, e[3] if len(e) > 3 else 0))
+        arg = e[3] if len(e) > 3 else 0
+        if e[0] == E_SHARD:
+            arg = shard_i          # each shard needs its own bit in the save
+            shard_i += 1
+        L.ents.append((e[0], e[1] * T, e[2] * T, arg))
     return L
 
 
@@ -721,6 +726,8 @@ def validate(L, name):
     shards = [e for e in L.ents if e[0] == E_SHARD]
     if L.boss is None:
         assert len(shards) == 3, "%s: needs exactly 3 shards (has %d)" % (name, len(shards))
+        ids = sorted(e[3] for e in shards)
+        assert ids == [0, 1, 2], "%s: shards must be numbered 0, 1, 2 (got %s)" % (name, ids)
 
 
 def write_level(path, L, wi, si, music):

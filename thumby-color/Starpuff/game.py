@@ -929,7 +929,7 @@ class Play:
         panel(fb, 10, 30, 108, 70, LPINK, MAROON)
         text_c(fb, "WORLD CLEAR!" if boss else "STAGE CLEAR!", 38, RED)
         if not boss:
-            m = self.shards
+            m = self.shards | self.saved_mask     # stage total, like the map
             for k in range(3):
                 got = m & (1 << k)
                 fb.blit(self.small[gfx.S_SHARD if got else gfx.S_SHARD_E], 50 + k * 10, 54, KEY)
