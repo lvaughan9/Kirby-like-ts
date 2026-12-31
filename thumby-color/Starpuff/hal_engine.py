@@ -1,7 +1,10 @@
 # Backend for the official Thumby Color firmware (TinyCircuits engine on MicroPython).
 # The engine owns the display and a double-buffered RGB565 framebuf; we draw into
 # engine_draw.back_fb() and engine.tick() pushes it to the screen.
-import engine_main  # noqa: F401  must be imported first: initialises the engine
+# Importing engine_main (re)initialises the engine and stops all audio channels,
+# so it must never be imported again after HAL() has been created.
+import engine_main  # noqa: F401
+import time
 import engine
 import engine_draw
 import engine_io
@@ -40,6 +43,9 @@ class HAL:
             self._save = None
 
     def frame(self):
+        wait = engine.time_to_next_tick()
+        if wait > 1:
+            time.sleep_ms(wait - 1)   # don't spin the CPU (battery)
         while not engine.tick():
             pass
         b = 0
