@@ -1,3 +1,4 @@
 tools/preview/
 __pycache__/
 *.ppm
+.desktop_save.dat

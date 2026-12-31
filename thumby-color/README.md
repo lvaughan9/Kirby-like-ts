@@ -100,6 +100,7 @@ thumby-color/
     levels/            stage sources (see levels/README.md)
     art.py             extra pixel art (spikes, HUD icons, crowns, ...)
     mp_run.py          headless test scenarios for the MicroPython unix port
+    play_desktop.py    play on a computer (CPython + pygame)
   mainline_main.py     /main.py for mainline MicroPython
 ```
 
@@ -114,6 +115,17 @@ python3 thumby-color/tools/build_assets.py
 Each map cell is pre-composited (background, clouds and platforms merged and
 recoloured) into one 16x16 tile. Drawing a frame is therefore about 80
 opaque `framebuf.blit` calls, and each stage loads in roughly 20-30 KB of RAM.
+
+## Playing on a computer
+
+```sh
+pip install pygame          # or pygame-ce
+python3 thumby-color/tools/play_desktop.py      # --scale 6, --mute
+```
+
+Arrow keys are the D-pad, **X**/Space is A, **Z** is B, Enter/Esc is MENU,
+and Q/W are LB/RB. The runner uses the same game code with a small
+pure-Python stand-in for MicroPython's `framebuf`.
 
 ## Testing on a computer
 
