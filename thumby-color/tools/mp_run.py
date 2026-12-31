@@ -1,0 +1,307 @@
+# Headless test runner - run with the MicroPython unix port:
+#   micropython tools/mp_run.py <scenario> [outdir]
+# Scenarios drive the real game code with scripted input through hal_host and
+# dump PPM screenshots.  Used for automated checks; not shipped to the device.
+import sys
+import os
+
+HERE = sys.argv[0].rsplit("/", 1)[0] if "/" in sys.argv[0] else "."
+GAME = HERE + "/../Starpuff"
+os.chdir(GAME)
+sys.path.insert(0, ".")
+
+import hal_host  # noqa: E402
+import game as G  # noqa: E402
+from hal import UP, DOWN, LEFT, RIGHT, A, B, MENU  # noqa: E402
+
+scenario = sys.argv[1] if len(sys.argv) > 1 else "title"
+OUT = sys.argv[2] if len(sys.argv) > 2 else "/tmp"
+
+hal = hal_host.HAL()
+shots = {}
+
+
+def shot_at(*frames):
+    for f in frames:
+        shots[f] = 1
+
+
+def on_frame(h):
+    # called before frame N+1 is produced, i.e. after frame N was drawn
+    if h.frame_no in shots:
+        h.screenshot("%s/%s_%04d.ppm" % (OUT, scenario, h.frame_no))
+
+
+hal.on_frame = on_frame
+
+
+def script(steps):
+    """steps: list of (first_frame, last_frame, buttons)."""
+    def f(n):
+        b = 0
+        for a, z, bt in steps:
+            if a <= n <= z:
+                b |= bt
+        return b
+    return f
+
+
+class Rng:
+    def __init__(self, s):
+        self.s = s
+
+    def next(self):
+        self.s = (self.s * 1103515245 + 12345) & 0x7FFFFFFF
+        return self.s
+
+
+def run(first=None, args=(), frames=600, inp=None):
+    hal.input = inp
+    hal.max_frames = frames
+    hal.frame_no = 0
+    g = G.Game(hal)
+    try:
+        g.run(first, args)
+    except SystemExit:
+        pass
+    return g
+
+
+if scenario == "title":
+    shot_at(20, 45, 70, 200)
+    g = run(frames=210, inp=script([(30, 30, A), (60, 60, DOWN), (62, 62, UP), (100, 100, A)]))
+    print("scene after:", type(g.scene).__name__)
+
+elif scenario == "play11":
+    shot_at(10, 60, 90, 120, 150, 180, 240, 300, 360, 420)
+    steps = [(55, 400, RIGHT), (80, 80, A), (84, 84, A), (88, 88, A), (130, 170, B),
+             (200, 200, B), (230, 230, A), (234, 234, A)]
+    g = run(G.Play, (0, 0), frames=430, inp=script(steps))
+    p = g.scene.player
+    print("player px", p.x >> 4, p.y >> 4, "hp", p.hp, "state", g.scene.state, "full", p.full)
+
+elif scenario.startswith("stage"):
+    # stageWS: screenshot a stage at a few points while walking right
+    w, s = int(scenario[5]), int(scenario[6])
+    shot_at(60, 200, 400)
+    steps = [(55, 2000, RIGHT)] + [(60 + i * 20, 60 + i * 20, A) for i in range(60)]
+    g = run(G.Play, (w, s), frames=420, inp=script(steps))
+    sc = g.scene
+    print(type(sc).__name__, getattr(sc, "state", None))
+
+elif scenario == "fuzz":
+    # random play on every built stage; catches crashes in all code paths
+    import gc
+    rng = Rng(1234)
+    total = 0
+    for w in range(4):
+        for s in range(4):
+            try:
+                os.stat("assets/l%d%d.bin" % (w, s))
+            except OSError:
+                continue
+            for seed in range(3):
+                held = [0]
+
+                def inp(n, held=held):
+                    if n % 6 == 0:
+                        r = rng.next()
+                        b = 0
+                        if r & 1:
+                            b |= RIGHT
+                        elif r & 2:
+                            b |= LEFT
+                        if (r >> 3) & 3 == 0:
+                            b |= A
+                        if (r >> 5) & 3 == 0:
+                            b |= B
+                        if (r >> 7) & 15 == 0:
+                            b |= DOWN
+                        held[0] = b
+                    return held[0] | (A if n % 9 == 0 and n & 64 else 0)
+                g = run(G.Play, (w, s), frames=900, inp=inp)
+                total += 900
+                gc.collect()
+            print("fuzz ok", w, s, "mem free", gc.mem_free())
+    print("fuzz frames", total)
+
+elif scenario == "screens":
+    # render each remaining screen once, with some fake progress
+    hal.store = b"SP" + bytes((1, 7, 0)) + bytes((0x87, 0x83, 0x81, 0x80, 0x85, 0x80, 0, 0) + (0,) * 8)
+    for name, cls, args, n, keys in (
+            ("options", G.Options, (), 10, {}),
+            ("map1", G.WorldMap, (0, 3), 10, {}),
+            ("map2", G.WorldMap, (1, 2), 10, {}),
+            ("clear", G.Play, (0, 0), 80, {}),
+            ("gameover", G.GameOver, (0, 0), 40, {}),
+            ("ending", G.Ending, (), 30, {}),
+            ("theend", G.TheEnd, (), 70, {}),
+            ("boss2", G.Play, (1, 3), 160, {}),
+            ("boss4", G.Play, (3, 3), 160, {}),
+            ("w3", G.Play, (2, 0), 70, {}),
+            ("w4", G.Play, (3, 2), 70, {})):
+        shots.clear()
+        shot_at(n)
+        hal.frame_no = 0
+        hal.max_frames = n + 1
+        g = G.Game(hal)
+        if name == "clear":
+            def inp(f, g=g):
+                sc = g.scene
+                if f == 50 and isinstance(sc, G.Play):
+                    sc.shards = 5
+                    sc.clear()
+                return 0
+            hal.input = inp
+        else:
+            hal.input = lambda f: 0
+        scenario = name
+        try:
+            g.run(cls, args)
+        except SystemExit:
+            pass
+    print("screens done")
+
+elif scenario == "menus":
+    # walk through every menu screen
+    shot_at(5, 40, 80, 120, 160, 200, 260, 330, 400, 460)
+    steps = [
+        (10, 10, A),            # title -> menu
+        (20, 20, DOWN), (22, 22, DOWN),  # options
+        (30, 30, A),            # open options
+        (50, 50, A),            # toggle music
+        (52, 52, A),            # toggle back
+        (60, 60, DOWN), (62, 62, DOWN), (64, 64, DOWN), (66, 66, DOWN),  # BACK
+        (70, 70, A),
+        (90, 90, A),            # title -> menu
+        (95, 95, UP), (97, 97, UP),   # QUIT -> CREDITS
+        (99, 99, A),            # credits
+        (190, 190, B),          # leave credits
+        (210, 210, A), (215, 215, A),  # new game -> play 1-1
+        (300, 300, MENU),       # pause
+        (340, 340, DOWN), (342, 342, DOWN), (350, 350, A),  # exit to map
+        (420, 420, RIGHT), (430, 430, DOWN),
+    ]
+    g = run(frames=470, inp=script(steps))
+    print("scene:", type(g.scene).__name__)
+
+elif scenario.startswith("boss"):
+    # auto-play a boss fight (no cheats): dodge, inhale helpers, spit at boss
+    w = int(scenario[4])
+    shot_at(60, 300, 700, 1100, 1500, 1900)
+    g_ref = [None]
+
+    def inp(n):
+        sc = g_ref[0].scene if g_ref[0] else None
+        if not isinstance(sc, G.Play) or sc.state != 1:
+            return A if n % 20 == 0 else 0
+        p = sc.player
+        px, py = p.cx(), p.cy()
+        b = 0
+        for d in sc.doors:
+            return RIGHT if d.x + 8 > px else LEFT
+        boss = sc.boss
+        if boss is None:
+            return 0
+        bx, by = boss.cx(), boss.cy()
+        l, t, r, bb = boss.box()
+        # dodge: boss close and at our height -> fly over it
+        close = abs(bx - px) < (r - l) // 2 + 20 and t - 6 < py < bb + 10
+        threat = False
+        for e in sc.enemies:
+            if not e.inhalable:
+                el, et, er, eb = e.box()
+                if el - 10 < px < er + 10 and et < py + 30:
+                    threat = True
+        if close or threat:
+            if threat and not close:
+                b |= LEFT if (n // 60) & 1 else RIGHT
+            else:
+                b |= RIGHT if px < 64 else LEFT
+            if n % 5 == 0:
+                b |= A
+            return b
+        if p.full:
+            want = 1 if bx > px else -1
+            if p.face != want:
+                return RIGHT if want > 0 else LEFT
+            if t - 8 < py < bb + 8:
+                return B if n % 3 == 0 else 0
+            if py > bb and n % 6 == 0:
+                return A
+            return 0
+        tgt = None
+        best = 999
+        for e in sc.enemies:
+            if e.inhalable:
+                d = abs(e.cx() - px) + abs(e.cy() - py)
+                if d < best:
+                    best = d
+                    tgt = e
+        if tgt is None:
+            return (RIGHT if px < 64 else LEFT) if n % 40 < 10 else 0
+        d = tgt.cx() - px
+        want = 1 if d > 0 else -1
+        if p.face != want or abs(d) > 34:
+            b |= RIGHT if want > 0 else LEFT
+        if abs(d) < 44 and abs(tgt.cy() - py) < 14:
+            b |= B
+        elif tgt.cy() < py - 12 and n % 6 == 0:
+            b |= A
+        return b
+
+    if "STARLOG" in (os.getenv("MPDEBUG") or ""):
+        import actors
+        _up = actors.Star.update
+
+        def _logged(self, gg):
+            _up(self, gg)
+            if not self.alive:
+                bb = gg.boss
+                print("star end", self.x, self.y, "life", self.life, "boss",
+                      bb.box() if bb else None, "player", gg.player.box(), "full", gg.player.full)
+        actors.Star.update = _logged
+
+    class G2(G.Game):
+        def __init__(self, hal):
+            G.Game.__init__(self, hal)
+            g_ref[0] = self
+    log = {"minhp": 99, "deaths": 0, "spits": 0, "catches": 0, "cleared": 0}
+    prev = {"dead": False, "full": False}
+
+    invuln = "INVULN" in (os.getenv("MPDEBUG") or "")
+
+    def watch(h):
+        on_frame(h)
+        sc = g_ref[0].scene if g_ref[0] else None
+        if isinstance(sc, G.Play):
+            if invuln and not sc.player.dead:
+                sc.player.inv = 4
+            if sc.boss_ref:
+                log["minhp"] = min(log["minhp"], sc.boss_ref.hp)
+            p = sc.player
+            if p.dead and not prev["dead"]:
+                log["deaths"] += 1
+            if p.full and not prev["full"]:
+                log["catches"] += 1
+            if prev["full"] and not p.full:
+                log["spits"] += 1
+            if sc.state == 4:
+                log["cleared"] = 1
+                raise SystemExit
+            prev["dead"] = p.dead
+            prev["full"] = p.full
+    hal.on_frame = watch
+    hal.input = inp
+    hal.max_frames = int(sys.argv[3]) if len(sys.argv) > 3 else 6000
+    g = G2(hal)
+    g.lives = 9
+    deaths = [0]
+    try:
+        g.run(G.Play, (w, 3))
+    except SystemExit:
+        pass
+    sc = g.scene
+    print("boss", w, "ended in", type(sc).__name__, "frame", hal.frame_no,
+          "boss hp", sc.boss_ref.hp if isinstance(sc, G.Play) and sc.boss_ref else "-",
+          "lives left", g.lives, log)

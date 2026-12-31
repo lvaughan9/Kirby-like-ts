@@ -1,5 +1,9 @@
 # Kirby like Platformer Game made with TypeScript + Kaboom.js
 
+> **Thumby Color port:** see [`thumby-color/`](thumby-color/README.md) for *Starpuff*,
+> a MicroPython port of this game for the TinyCircuits Thumby Color, expanded to
+> 4 worlds, 16 stages, bosses, menus, music and save data.
+
 ![game preview](preview.png)
 
 Live demo : https://jslegend.itch.io/kirby-like-platformer-asset-pack
