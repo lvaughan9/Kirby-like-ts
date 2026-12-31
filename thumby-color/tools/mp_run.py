@@ -162,6 +162,111 @@ elif scenario == "screens":
             pass
     print("screens done")
 
+elif scenario.startswith("path"):
+    # path bot: BFS over tiles from start to exit, then steer the player along
+    # the route with real input (invulnerable, so it checks the route itself).
+    only = scenario[4:]
+    results = []
+    for w in range(4):
+        for st in range(3):
+            if only and only != "%d%d" % (w, st):
+                continue
+            g_ref = [None]
+
+            class G3(G.Game):
+                def __init__(self, hal):
+                    G.Game.__init__(self, hal)
+                    g_ref[0] = self
+            route = {}
+
+            def plan(sc):
+                # route computed by build_assets.py (air-budget BFS)
+                path = []
+                with open("../tools/preview/route-%d%d.txt" % (sc.w, sc.s)) as f:
+                    for ln in f:
+                        a, b2 = ln.split()
+                        path.append((int(a), int(b2)))
+                return path
+
+            def inp(n):
+                sc = g_ref[0].scene if g_ref[0] else None
+                if not isinstance(sc, G.Play):
+                    return A if n % 20 == 0 else 0
+                if sc.state != 1:
+                    return A if n % 15 == 0 else 0
+                p = sc.player
+                if "path" not in route or route.get("sc") is not sc:
+                    route["path"] = plan(sc)
+                    route["sc"] = sc
+                    route["i"] = 0
+                path = route["path"]
+                cx, cy = p.cx(), p.cy()
+                cur = (cx >> 4, cy >> 4)
+                i = route["i"]
+                best = None
+                for j in range(max(0, i - 12), min(len(path), i + 8)):
+                    d = abs(path[j][0] - cur[0]) + abs(path[j][1] - cur[1])
+                    if best is None or d < best or (d == best and j > i):
+                        best = d
+                        route["i"] = j
+                i = route["i"]
+                tgt = path[min(len(path) - 1, i + 2)]
+                b = 0
+                tx = (tgt[0] << 4) + 8
+                ty = (tgt[1] << 4) + 8
+                if tx > cx + 2:
+                    b |= RIGHT
+                elif tx < cx - 2:
+                    b |= LEFT
+                want_up = (ty < cy - 4 or (p.wall and p.ground)
+                           or (not p.ground and ty <= cy and p.vy > 30))
+                # tap A (needs a release in between) near the top of each hop
+                if want_up and not route.get("held") and (p.ground or p.vy > -12):
+                    b |= A
+                    route["held"] = True
+                else:
+                    route["held"] = False
+                return b
+            log = {"deaths": 0, "dead": False}
+
+            def watch(h):
+                sc = g_ref[0].scene if g_ref[0] else None
+                if isinstance(sc, G.Play):
+                    p = sc.player
+                    if not p.dead:
+                        p.inv = 4
+                    if p.dead and not log["dead"]:
+                        log["deaths"] += 1
+                    log["dead"] = p.dead
+                    if sc.state == 4:
+                        raise SystemExit
+                    if os.getenv("PATHTRACE") and h.frame_no % 10 == 0 and 300 < h.frame_no < 700:
+                        print("  f", h.frame_no, "xy", p.x, p.y, "v", p.vx, p.vy, "g", p.ground,
+                              "j", p.jumps, "in", h.input(h.frame_no) if False else "", "st", sc.state)
+            hal.on_frame = watch
+            hal.input = inp
+            hal.frame_no = 0
+            hal.max_frames = 6000
+            g = G3(hal)
+            g.lives = 9
+            try:
+                g.run(G.Play, (w, st))
+            except SystemExit:
+                pass
+            sc = g.scene
+            ok = isinstance(sc, G.Play) and sc.state == 4
+            results.append(ok)
+            print("path %d-%d %s frames=%d deaths=%d" % (w + 1, st + 1, "CLEARED" if ok else "FAILED",
+                                                     hal.frame_no, log["deaths"]))
+            if not ok and isinstance(sc, G.Play):
+                p = sc.player
+                pth = route.get("path", [])
+                i = route.get("i", 0)
+                print("   stuck at px", p.cx(), p.cy(), "cell", (p.cx() >> 4, p.cy() >> 4), "route",
+                      i, "/", len(pth), "next", pth[i:i + 5], "ground", p.ground, "jumps", p.jumps)
+                hal.screenshot("%s/stuck_%d%d.ppm" % (OUT, w, st))
+    print("all cleared" if all(results) else "SOME FAILED")
+
 elif scenario == "menus":
     # walk through every menu screen
     shot_at(5, 40, 80, 120, 160, 200, 260, 330, 400, 460)
@@ -288,9 +393,14 @@ elif scenario.startswith("boss"):
                 log["spits"] += 1
             if sc.state == 4:
                 log["cleared"] = 1
-                raise SystemExit
+                if "FULL" not in (os.getenv("MPDEBUG") or ""):
+                    raise SystemExit
             prev["dead"] = p.dead
             prev["full"] = p.full
+        elif sc is not None and log["cleared"]:
+            n = type(sc).__name__
+            if n not in log.setdefault("after", []):
+                log["after"].append(n)
     hal.on_frame = watch
     hal.input = inp
     hal.max_frames = int(sys.argv[3]) if len(sys.argv) > 3 else 6000

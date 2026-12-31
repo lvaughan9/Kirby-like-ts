@@ -479,8 +479,78 @@ def composite_level(L, world):
     return tiles, tmap
 
 
+# Player reach while airborne, from the game's physics constants (actors.py):
+# ground jump ~27 px, each of the 9 air jumps ~14 px  -> ~155 px (9.7 tiles) up,
+# ~210 px across at constant height.  Use conservative limits.
+AIR_UP = 7      # tiles climbed before the player must land again (measured: 8.2)
+AIR_ACROSS = 9  # tiles moved sideways before the player must land again (measured: 10.4)
+
+
+def standable_cells(L):
+    """Cells the player can stand in: above solid / plank, or on a moving plank's path."""
+    stand = set()
+    for y in range(L.h):
+        for x in range(L.w):
+            if L.coll[y][x] in (C_EMPTY, C_ONEWAY, C_SPIKE):
+                below = L.coll[y + 1][x] if y + 1 < L.h else C_EMPTY
+                if below in (C_SOLID, C_ONEWAY):
+                    stand.add((x, y))
+    for e in L.ents:
+        if e[0] in (E_MOVH, E_MOVV):
+            tx, ty, rng = e[1] // T, e[2] // T, e[3]
+            for k in range(rng + 1):
+                for dx in range(3):
+                    if e[0] == E_MOVH:
+                        stand.add((tx + k + dx, ty - 1))
+                    else:
+                        stand.add((tx + dx, ty - k - 1))
+    return stand
+
+
+def reachable(L, goal=None):
+    """BFS over (cell, rows climbed, tiles across) with a limited air budget.
+    Returns the reachable cells, or with `goal` the cell route to it."""
+    stand = standable_cells(L)
+    px, py = [(e[1] // T, e[2] // T) for e in L.ents if e[0] == E_PLAYER][0]
+    start = (px, py, 0, 0)
+    seen = {start}
+    prev = {start: None}
+    cells = {(px, py)}
+    q = deque([start])
+    while q:
+        cur = q.popleft()
+        x, y, up, ac = cur
+        if goal is not None and (x, y) == goal:
+            path = []
+            while cur is not None:
+                path.append(cur[:2])
+                cur = prev[cur]
+            return path[::-1]
+        if (x, y) in stand:
+            up, ac = 0, 0
+        for dx, dy in ((1, 0), (-1, 0), (0, -1), (0, 1)):
+            nx, ny = x + dx, y + dy
+            if not (0 <= nx < L.w and -1 <= ny < L.h):
+                continue
+            if ny >= 0 and L.coll[ny][nx] not in (C_EMPTY, C_ONEWAY, C_SPIKE):
+                continue
+            nu = up + (1 if dy < 0 else 0)
+            na = ac + (1 if dx else 0)
+            if dy > 0:
+                na = max(0, ac - 1)   # falling buys a little horizontal room
+            if nu > AIR_UP or na > AIR_ACROSS:
+                continue
+            st = (nx, ny, nu, na)
+            if st not in seen:
+                seen.add(st)
+                prev[st] = cur
+                cells.add((nx, ny))
+                q.append(st)
+    return None if goal is not None else cells
+
+
 def validate(L, name):
-    """Sanity checks: one player, reachable exit (flight-capable BFS)."""
+    """Sanity checks: one player, exit and shards reachable with a limited air budget."""
     players = [e for e in L.ents if e[0] == E_PLAYER]
     assert len(players) == 1, "%s: needs exactly one player start" % name
     doors = [e for e in L.ents if e[0] == E_DOOR]
@@ -491,21 +561,12 @@ def validate(L, name):
         assert bosses, "%s: boss level without boss" % name
     px, py = players[0][1] // T, players[0][2] // T
     assert L.coll[py][px] == C_EMPTY, "%s: player starts inside a wall" % name
-    seen = {(px, py)}
-    q = deque([(px, py)])
-    while q:
-        x, y = q.popleft()
-        for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
-            nx, ny = x + dx, y + dy
-            if 0 <= nx < L.w and 0 <= ny < L.h and (nx, ny) not in seen:
-                if L.coll[ny][nx] in (C_EMPTY, C_ONEWAY):
-                    seen.add((nx, ny))
-                    q.append((nx, ny))
+    seen = reachable(L)
     for d in doors:
         assert (d[1] // T, d[2] // T) in seen, "%s: exit unreachable" % name
     for e in L.ents:
-        if e[0] == E_SHARD:
-            assert (e[1] // T, e[2] // T) in seen, "%s: shard at %s unreachable" % (name, e[1:3])
+        if e[0] in (E_SHARD, E_BERRY, E_ONEUP):
+            assert (e[1] // T, e[2] // T) in seen, "%s: item %d at %s unreachable" % (name, e[0], (e[1] // T, e[2] // T))
     shards = [e for e in L.ents if e[0] == E_SHARD]
     if L.boss is None:
         assert len(shards) == 3, "%s: needs exactly 3 shards (has %d)" % (name, len(shards))
@@ -656,17 +717,30 @@ def main():
     for k, v in sizes.items():
         print("  %-8s %6d bytes" % (k, v))
     count = 0
+    failed = []
     for wi, si, L, music in stage_sources():
         name = "w%d-%d" % (wi + 1, si + 1)
-        validate(L, name)
+        try:
+            validate(L, name)
+        except AssertionError as ex:
+            print("  INVALID:", ex)
+            failed.append(name)
         size, nt = write_level(os.path.join(ASSETS, "l%d%d.bin" % (wi, si)), L, wi, si, music)
         preview(L, wi, os.path.join(PREVIEW, name + ".png"))
+        doors = [e for e in L.ents if e[0] == E_DOOR]
+        if doors:
+            r = reachable(L, (doors[0][1] // T, doors[0][2] // T))
+            with open(os.path.join(PREVIEW, "route-%d%d.txt" % (wi, si)), "w") as fh:
+                fh.write("\n".join("%d %d" % c for c in r))
         print("  %-8s %3dx%-3d tiles=%3d %6d bytes  ents=%d" % (name, L.w, L.h, nt, size, len(L.ents)))
         total += size
         count += 1
     build_icon()
     write_wdata()
     print("built %d stages, %d KB of assets" % (count, total // 1024))
+    if failed:
+        print("VALIDATION FAILED:", ", ".join(failed))
+        sys.exit(1)
 
 
 if __name__ == "__main__":
